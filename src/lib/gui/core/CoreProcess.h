@@ -71,6 +71,9 @@ public:
     return m_connectionState;
   }
 
+  QString serverEndpoint() const { return m_serverEndpoint; }
+  QStringList connectedClients() const { return m_connectedClients; }
+
   // setters
   void setAddress(const QString &address)
   {
@@ -95,6 +98,7 @@ Q_SIGNALS:
   void retryIn(int seconds);
   void peerFingerprint(const QString &fingerprint);
   void missingKeyboardLayouts(const QString &layouts);
+  void serverEndpointChanged();
   void fileInputEvent(const QString &kind, const QString &target);
 
 private Q_SLOTS:
@@ -123,7 +127,8 @@ private:
   static QString wrapIpv6(const QString &address);
 
   const ServerConfig &m_serverConfig;
-  QString m_address;
+  QString m_address, m_serverEndpoint;
+  QStringList m_connectedClients;
   ProcessState m_processState = ProcessState::Stopped;
   ConnectionState m_connectionState = ConnectionState::Disconnected;
   Settings::CoreMode m_mode = Settings::CoreMode::None;

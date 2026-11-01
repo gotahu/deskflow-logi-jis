@@ -29,6 +29,7 @@
 #include "net/TCPSocket.h"
 
 #include <QMetaEnum>
+#include <QUrl>
 
 #include <cstdlib>
 #include <cstring>
@@ -170,6 +171,15 @@ void Client::handshakeComplete()
   m_computer->enable();
   if (m_relativeMouseMoves && !m_hasRelativeRestorePosition) {
     saveRelativeRestorePosition();
+  }
+  // Follow the actual successful address (including server-list failover and
+  // IPv6), rather than re-resolving the user's configured host for file transfer.
+  if (m_serverAddress.getAddress()) {
+    QUrl endpoint;
+    endpoint.setScheme(QStringLiteral("deskflow"));
+    endpoint.setHost(QString::fromStdString(ARCH->addrToString(m_serverAddress.getAddress())));
+    endpoint.setPort(m_serverAddress.getPort());
+    ipcSendToClient("serverEndpoint", endpoint.toString());
   }
   sendEvent(EventTypes::ClientConnected);
 }

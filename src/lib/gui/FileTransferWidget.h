@@ -11,13 +11,14 @@ class QLabel;
 class QProgressBar;
 class QListWidget;
 class QCheckBox;
+class QPushButton;
 namespace deskflow::gui {
 class FileDropArea;
-class FileTransferWindow : public QWidget
+class FileTransferWidget : public QWidget
 {
   Q_OBJECT
 public:
-  explicit FileTransferWindow(CoreProcess *core, QWidget *parent = nullptr);
+  explicit FileTransferWidget(CoreProcess *core, QWidget *parent = nullptr);
   void dropFiles(const QStringList &paths);
 protected:
   void dragEnterEvent(QDragEnterEvent *event) override;
@@ -32,11 +33,18 @@ private:
   void networkControl(const QString &peer, const QJsonObject &o);
   void updatePeers();
   void addHistory(const QString &text);
+  QStringList destinations() const;
+  QString selectedPeer() const;
+  void flushPending();
+  void updateActivity();
+  void clearPending();
   CoreProcess *m_core;
   QString m_downloads, m_activeName;
   FileTransferHub *m_hub;
   QComboBox *m_peer;
-  QLabel *m_status, *m_preview;
+  QLabel *m_status, *m_preview, *m_target;
+  FileDropArea *m_area;
+  QPushButton *m_choose, *m_cancel;
   QProgressBar *m_progress;
   QListWidget *m_history;
   QCheckBox *m_enabled, *m_cross;
@@ -45,6 +53,9 @@ private:
   FileDragGesture m_edgeGesture;
   QStringList m_dragPaths;
   QString m_remoteDrag;
+  QStringList m_pendingFiles;
+  QString m_pendingPeer;
+  QElapsedTimer m_pendingAge;
   QElapsedTimer m_dragAge, m_pulse;
 };
 }

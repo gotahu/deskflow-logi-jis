@@ -23,7 +23,7 @@ FileDropArea::FileDropArea(QWidget *parent, bool edge)
   setAttribute(Qt::WA_MacAlwaysShowToolWindow, edge);
   setAttribute(Qt::WA_TranslucentBackground, edge);
   setAccessibleName(tr("ファイルをドロップして相手へ送信"));
-  if (!edge) setMinimumHeight(120);
+  if (!edge) setMinimumHeight(72);
 }
 void FileDropArea::dragEnterEvent(QDragEnterEvent *e) {
   auto paths = localFiles(e->mimeData());

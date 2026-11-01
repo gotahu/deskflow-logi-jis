@@ -28,8 +28,8 @@ add_library(${target} STATIC
   Logger.h
   FileTransferHub.cpp
   FileTransferHub.h
-  FileTransferWindow.cpp
-  FileTransferWindow.h
+  FileTransferWidget.cpp
+  FileTransferWidget.h
   FileDropArea.cpp
   FileDropArea.h
   FileDragGesture.h

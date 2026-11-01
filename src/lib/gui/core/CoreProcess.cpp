@@ -607,6 +607,13 @@ void CoreProcess::setConnectionState(ConnectionState state)
   }
 
   m_connectionState = state;
+  if (state != ConnectionState::Connected) {
+    m_serverEndpoint.clear();
+    if (!m_connectedClients.isEmpty()) {
+      m_connectedClients.clear();
+      Q_EMIT connectedClientsChanged(m_connectedClients);
+    }
+  }
   Q_EMIT connectionStateChanged(state);
 }
 
@@ -633,6 +640,11 @@ void CoreProcess::onCoreIpcMessageReceived(const QString &command, const QString
 {
   if (command.startsWith("file")) {
     Q_EMIT fileInputEvent(command.mid(4), args);
+  } else if (command == "serverEndpoint") {
+    if (m_serverEndpoint != args) {
+      m_serverEndpoint = args;
+      Q_EMIT serverEndpointChanged();
+    }
   } else if (command == "connectionState") {
     const auto metaEnum = QMetaEnum::fromType<ConnectionState>();
     bool ok = false;
@@ -644,6 +656,7 @@ void CoreProcess::onCoreIpcMessageReceived(const QString &command, const QString
     setConnectionState(state);
   } else if (command == "connectedClients") {
     const auto clients = args.isEmpty() ? QStringList() : args.split(",");
+    m_connectedClients = clients;
     Q_EMIT connectedClientsChanged(clients);
   } else if (command == "secureSocket") {
     Q_EMIT secureSocket(true);

@@ -25,7 +25,7 @@
 #include "gui/OSXHelpers.h"
 #endif
 
-namespace deskflow::gui { class FileTransferWindow; }
+namespace deskflow::gui { class FileTransferWidget; }
 class QAction;
 class QMenu;
 class QLocalServer;
@@ -115,7 +115,7 @@ private:
   void updateModeControls();
   void updateModeControlLabels();
   std::unique_ptr<Ui::MainWindow> ui;
-  deskflow::gui::FileTransferWindow *m_fileTransfer = nullptr;
+  deskflow::gui::FileTransferWidget *m_fileTransfer = nullptr;
 
   void createMenuBar();
   void setupTrayIcon();

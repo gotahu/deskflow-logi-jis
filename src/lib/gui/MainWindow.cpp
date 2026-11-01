@@ -26,7 +26,7 @@
 #include "common/UrlConstants.h"
 #include "common/VersionInfo.h"
 #include "gui/Messages.h"
-#include "gui/FileTransferWindow.h"
+#include "gui/FileTransferWidget.h"
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QMimeData>
@@ -166,10 +166,12 @@ MainWindow::MainWindow()
   applyConfig();
   m_statusBar->setSecurityIcon(TlsUtility::isEnabled());
   restoreWindow();
-  m_fileTransfer = new deskflow::gui::FileTransferWindow(&m_coreProcess, this);
+  m_fileTransfer = new deskflow::gui::FileTransferWidget(&m_coreProcess, ui->topLevelWidget);
+  ui->topLevelWidget->layout()->addWidget(m_fileTransfer);
   setAcceptDrops(true);
-  auto *fileTransferAction = m_menuFile->addAction(tr("ファイル転送…"), this, [this] {
-    m_fileTransfer->show(); m_fileTransfer->raise(); m_fileTransfer->activateWindow();
+  auto *fileTransferAction = m_menuFile->addAction(tr("ファイル転送"), this, [this] {
+    showAndActivate();
+    m_fileTransfer->setFocus(Qt::OtherFocusReason);
   });
   if (auto *trayMenu = m_trayIcon->contextMenu()) trayMenu->insertAction(m_actionTrayQuit, fileTransferAction);
 
@@ -1363,6 +1365,6 @@ void MainWindow::dropEvent(QDropEvent *e)
   for (const auto &url : e->mimeData()->urls()) if (url.isLocalFile()) paths.append(url.toLocalFile());
   if (!paths.isEmpty()) {
     e->setDropAction(Qt::CopyAction); e->accept();
-    m_fileTransfer->show(); m_fileTransfer->dropFiles(paths);
+    m_fileTransfer->dropFiles(paths);
   }
 }
