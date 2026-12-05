@@ -171,6 +171,11 @@ void FileTransferHub::sendFiles(const QString &peer, const QStringList &paths)
   for (auto *session : m_sessions) if (session->peerName() == peer) { session->sendFiles(paths); return; }
   Q_EMIT failed(tr("送信先が接続されていません。両側の Deskflow を確認してください。"));
 }
+bool FileTransferHub::sendControl(const QString &peer, const QJsonObject &control)
+{
+  for (auto *session : m_sessions) if (session->peerName() == peer) { session->sendControl(control); return true; }
+  return false;
+}
 void FileTransferHub::broadcast(const QJsonObject &control)
 {
   const auto sessions = m_sessions;

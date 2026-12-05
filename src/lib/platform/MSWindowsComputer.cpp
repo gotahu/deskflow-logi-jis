@@ -16,6 +16,7 @@
 #include "base/TMethodJob.h"
 #include "client/Client.h"
 #include "common/Constants.h"
+#include "common/CursorDiagnostics.h"
 #include "common/Settings.h"
 #include "deskflow/App.h"
 #include "deskflow/ClientApp.h"
@@ -262,6 +263,9 @@ void MSWindowsComputer::enter()
   // now on computer
   m_isOnComputer = true;
   setupMouseKeys();
+
+  // 入った直後の定期処理でカーソルの状態を必ず一度記録する。
+  m_cursorCheckState = CursorCheckState::Pending;
 }
 
 bool MSWindowsComputer::canLeave()
@@ -279,6 +283,8 @@ bool MSWindowsComputer::canLeave()
 
 void MSWindowsComputer::leave()
 {
+  m_cursorCheckState = CursorCheckState::Idle;
+
   // get keyboard layout of foreground window.  we'll use this
   // keyboard layout for translating keys sent to clients.
   m_keyLayout = AppUtilWindows::instance().getCurrentKeyboardLayout();
@@ -1453,6 +1459,41 @@ void MSWindowsComputer::handleFixes()
   // update keys if keyboard layouts have changed
   if (m_keyState->didGroupsChange()) {
     updateKeys();
+  }
+
+  checkClientCursor();
+}
+
+void MSWindowsComputer::checkClientCursor()
+{
+  // クライアントとして操作されている間だけ、カーソルが見えなくなった瞬間を記録する。
+  if (m_isPrimary || !m_isOnComputer || m_cursorCheckState == CursorCheckState::Idle) {
+    return;
+  }
+
+  const auto cursor = deskflow::cursor::capture();
+  if (!cursor.known) {
+    return;
+  }
+
+  const bool firstCheck = m_cursorCheckState == CursorCheckState::Pending;
+  const bool wasVisible = m_cursorCheckState == CursorCheckState::Visible;
+  m_cursorCheckState = cursor.visible ? CursorCheckState::Visible : CursorCheckState::Hidden;
+
+  if (cursor.visible) {
+    if (!firstCheck && !wasVisible) {
+      LOG_INFO("cursor visible again on this client [%s]", cursor.details.c_str());
+    } else {
+      LOG_DEBUG("cursor visible on this client [%s]", cursor.details.c_str());
+    }
+    return;
+  }
+
+  if (firstCheck || wasVisible) {
+    LOG_WARN(
+        "cursor may not be visible on this client %s: likely cause: %s [%s]",
+        firstCheck ? "after entering from the server" : "while in use", cursor.causes.c_str(), cursor.details.c_str()
+    );
   }
 }
 

@@ -3,6 +3,7 @@
 #pragma once
 #include "FileTransferHub.h"
 #include "FileDragGesture.h"
+#include "DiagnosticReport.h"
 #include "gui/core/CoreProcess.h"
 #include <QElapsedTimer>
 #include <QWidget>
@@ -20,6 +21,12 @@ class FileTransferWidget : public QWidget
 public:
   explicit FileTransferWidget(CoreProcess *core, QWidget *parent = nullptr);
   void dropFiles(const QStringList &paths);
+  // AI 用レポートのために、つながっている相手へ状態とログを依頼する。
+  QStringList diagnosticPeers() const;
+  void requestPeerDiagnostics(const QString &requestId);
+Q_SIGNALS:
+  void peerDiagnosticsReceived(const QString &peer, const QString &requestId, const QJsonObject &snapshot);
+public:
 protected:
   void dragEnterEvent(QDragEnterEvent *event) override;
   void dropEvent(QDropEvent *event) override;
@@ -57,5 +64,6 @@ private:
   QString m_pendingPeer;
   QElapsedTimer m_pendingAge;
   QElapsedTimer m_dragAge, m_pulse;
+  report::ChunkAssembler m_diagnostics;
 };
 }

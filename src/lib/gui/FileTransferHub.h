@@ -19,6 +19,7 @@ public:
                  const QString &name, const QString &pem, const QString &trustedDb, const QString &bindAddress = {});
   void sendFiles(const QString &peer, const QStringList &paths);
   void broadcast(const QJsonObject &control);
+  bool sendControl(const QString &peer, const QJsonObject &control);
   void cancel();
   QStringList peers() const;
   bool busy() const;

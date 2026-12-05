@@ -189,6 +189,7 @@ private: // HACK
 
   // fix timer callback
   void handleFixes();
+  void checkClientCursor();
 
   // fix the clipboard viewer chain
   void fixClipboardViewer();
@@ -289,6 +290,16 @@ private:
 
   // timer for periodically checking stuff that requires polling
   EventQueueTimer *m_fixTimer = nullptr;
+
+  // クライアントでカーソルが見えなくなった瞬間をログに残すための状態。
+  enum class CursorCheckState
+  {
+    Idle,
+    Pending,
+    Visible,
+    Hidden
+  };
+  CursorCheckState m_cursorCheckState = CursorCheckState::Idle;
 
   // the keyboard layout to use when off primary computer
   HKL m_keyLayout = nullptr;

@@ -100,6 +100,7 @@ private:
   void clearSettings();
   void openAboutDialog();
   void openKeyboardCalibrationDialog();
+  void copyDiagnosticReport();
   void openGetNewVersionUrl() const;
   void openSettings();
   void startCore();
@@ -116,6 +117,7 @@ private:
   void updateModeControlLabels();
   std::unique_ptr<Ui::MainWindow> ui;
   deskflow::gui::FileTransferWidget *m_fileTransfer = nullptr;
+  QString m_lastSymptom;
 
   void createMenuBar();
   void setupTrayIcon();

@@ -22,6 +22,8 @@ add_library(${target} STATIC
   ComputerSetupModel.h
   Diagnostic.cpp
   Diagnostic.h
+  DiagnosticReport.cpp
+  DiagnosticReport.h
   FileTail.cpp
   FileTail.h
   Logger.cpp

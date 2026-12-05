@@ -15,6 +15,8 @@ add_library(common STATIC
   ReceivedFile.h
   ReceivedFile.cpp
   Coordinate.h
+  CursorDiagnostics.h
+  CursorDiagnostics.cpp
   Enums.h
   ExitCodes.h
   Hotkey.cpp
@@ -39,6 +41,10 @@ add_library(common STATIC
 )
 
 target_link_libraries(common PUBLIC Qt6::Core)
+if(APPLE)
+  find_library(APPLICATION_SERVICES_LIBRARY ApplicationServices)
+  target_link_libraries(common PUBLIC ${APPLICATION_SERVICES_LIBRARY})
+endif()
 
 target_include_directories(common
   PUBLIC

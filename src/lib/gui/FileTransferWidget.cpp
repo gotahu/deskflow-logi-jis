@@ -280,9 +280,34 @@ void FileTransferWidget::input(const QString &kind, const QString &target)
   if (kind == "Drop") { finishDrag(target); m_remoteDrag.clear(); m_preview->hide(); }
   m_hub->broadcast({{"event",kind.toLower()},{"target",target}});
 }
+QStringList FileTransferWidget::diagnosticPeers() const
+{
+  return m_hub->peers();
+}
+void FileTransferWidget::requestPeerDiagnostics(const QString &requestId)
+{
+  m_diagnostics.clear();
+  for (const auto &peer : m_hub->peers())
+    m_hub->sendControl(peer, {{"event", QString::fromLatin1(report::kRequestEvent)}, {"id", requestId}});
+}
 void FileTransferWidget::networkControl(const QString &peer, const QJsonObject &o)
 {
   const auto event = o.value("event").toString();
+  if (event == QLatin1String(report::kRequestEvent)) {
+    // 相手の AI 用レポートに、この PC の状態とログを返す（認証済みの相手だけがここに届く）。
+    const auto role = m_core->mode() == Settings::CoreMode::Server ? QStringLiteral("サーバー") : QStringLiteral("クライアント");
+    const auto snapshot = report::localSnapshot(
+        Settings::value(Settings::Core::ComputerName).toString(), role, report::collectLogLines()
+    );
+    for (const auto &chunk : report::makeChunks(o.value("id").toString(), snapshot)) m_hub->sendControl(peer, chunk);
+    addHistory(tr("診断: %1 にログを送りました").arg(peer));
+    return;
+  }
+  if (event == QLatin1String(report::kChunkEvent)) {
+    if (const auto snapshot = m_diagnostics.add(peer, o))
+      Q_EMIT peerDiagnosticsReceived(peer, o.value("id").toString(), *snapshot);
+    return;
+  }
   if (event == "arm") {
     if (!m_cross->isChecked()) return;
     if (m_hub->serverMode()) {

@@ -27,6 +27,8 @@
 #include "common/VersionInfo.h"
 #include "gui/Messages.h"
 #include "gui/FileTransferWidget.h"
+#include "gui/DiagnosticReport.h"
+#include "gui/Logger.h"
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QMimeData>
@@ -53,6 +55,16 @@
 #include <QRegularExpressionValidator>
 #include <QScreen>
 #include <QScrollBar>
+#include <QClipboard>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QGuiApplication>
+#include <QInputDialog>
+#include <QStandardPaths>
+#include <QTimer>
+#include <QUuid>
+#include <memory>
 
 #include <memory>
 
@@ -174,6 +186,16 @@ MainWindow::MainWindow()
     m_fileTransfer->setFocus(Qt::OtherFocusReason);
   });
   if (auto *trayMenu = m_trayIcon->contextMenu()) trayMenu->insertAction(m_actionTrayQuit, fileTransferAction);
+
+  // 不具合が起きたら、両方の PC のログと状態を AI へ貼れる形でコピーする。
+  connect(deskflow::gui::Logger::instance(), &deskflow::gui::Logger::newLine, this, [](const QString &line) {
+    deskflow::gui::report::LogHistory::instance().append(line);
+  });
+  auto *reportAction = new QAction(tr("AI 用の不具合レポートをコピー…"), this);
+  reportAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R));
+  connect(reportAction, &QAction::triggered, this, &MainWindow::copyDiagnosticReport);
+  m_menuHelp->addAction(reportAction);
+  if (auto *trayMenu = m_trayIcon->contextMenu()) trayMenu->insertAction(m_actionTrayQuit, reportAction);
 
 #ifdef Q_OS_MACOS
   // Route native quits (Cmd+Q / Apple menu Quit / Dock "Quit") to the usual close-to-tray decision instead.
@@ -782,7 +804,103 @@ void MainWindow::setTrayIcon()
 
 void MainWindow::handleLogLine(const QString &line)
 {
+  deskflow::gui::report::LogHistory::instance().append(line);
   m_logDock->appendLine(line);
+}
+
+void MainWindow::copyDiagnosticReport()
+{
+  namespace report = deskflow::gui::report;
+
+  if (m_lastSymptom.isEmpty())
+    m_lastSymptom = tr("サーバーからクライアントへ移ったとき、クライアントでカーソルが表示されない。");
+  bool ok = false;
+  const auto symptom = QInputDialog::getMultiLineText(
+      this, tr("AI 用の不具合レポート"),
+      tr("起きたことを書いてください（そのままでも構いません）。\n"
+         "つながっている相手の PC のログも集めて、クリップボードにコピーします。"),
+      m_lastSymptom, &ok
+  );
+  if (!ok)
+    return;
+  m_lastSymptom = symptom;
+
+  struct Pending
+  {
+    QString id;
+    QStringList peers;
+    QHash<QString, QJsonObject> received;
+    QMetaObject::Connection connection;
+    bool finished = false;
+  };
+  auto pending = std::make_shared<Pending>();
+  pending->id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  pending->peers = m_fileTransfer->diagnosticPeers();
+
+  const auto finish = [this, pending, symptom] {
+    if (pending->finished)
+      return;
+    pending->finished = true;
+    disconnect(pending->connection);
+
+    const auto role = m_coreProcess.mode() == Settings::CoreMode::Server ? tr("サーバー") : tr("クライアント");
+    const auto local = report::localSnapshot(
+        Settings::value(Settings::Core::ComputerName).toString(), role, report::collectLogLines()
+    );
+    QList<QJsonObject> peers;
+    QStringList missing;
+    for (const auto &peer : pending->peers) {
+      if (pending->received.contains(peer))
+        peers.append(pending->received.value(peer));
+      else
+        missing.append(peer);
+    }
+    const auto text = report::compose(symptom, local, peers, missing);
+    QGuiApplication::clipboard()->setText(text);
+
+    const QDir dir(QStandardPaths::writableLocation(QStandardPaths::DownloadLocation) + QStringLiteral("/Deskflow-logs"));
+    const auto path = dir.filePath(
+        QStringLiteral("deskflow-report-%1.md").arg(QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss"))
+    );
+    QString saved;
+    if (dir.mkpath(QStringLiteral("."))) {
+      QFile file(path);
+      if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        file.write(text.toUtf8());
+        saved = path;
+      }
+    }
+
+    auto message = tr("不具合レポートをクリップボードにコピーしました。AI のチャットにそのまま貼り付けてください。");
+    QStringList included{local.value("name").toString()};
+    included += pending->received.keys();
+    message += tr("\n\n含めた PC: %1").arg(included.join(", "));
+    if (!missing.isEmpty())
+      message += tr("\n応答がなかった相手: %1（相手の Deskflow が古い版か、ファイル転送が未接続です）").arg(missing.join(", "));
+    if (pending->peers.isEmpty())
+      message += tr("\n相手の PC とのファイル転送がつながっていないため、この PC のログだけです。");
+    if (!saved.isEmpty())
+      message += tr("\n\n同じ内容を保存しました:\n%1").arg(saved);
+    QMessageBox::information(this, tr("AI 用の不具合レポート"), message);
+  };
+
+  if (pending->peers.isEmpty()) {
+    finish();
+    return;
+  }
+
+  pending->connection = connect(
+      m_fileTransfer, &deskflow::gui::FileTransferWidget::peerDiagnosticsReceived, this,
+      [pending, finish](const QString &peer, const QString &requestId, const QJsonObject &snapshot) {
+        if (requestId != pending->id)
+          return;
+        pending->received.insert(peer, snapshot);
+        if (pending->received.size() >= pending->peers.size())
+          finish();
+      }
+  );
+  QTimer::singleShot(6000, this, finish);
+  m_fileTransfer->requestPeerDiagnostics(pending->id);
 }
 
 void MainWindow::handleUnrecognisedClient(const QString &clientName)
