@@ -37,6 +37,8 @@
 #include "platform/OSXScreenSaver.h"
 
 #include <AppKit/NSEvent.h>
+#include <AppKit/NSRunningApplication.h>
+#include <AppKit/NSWorkspace.h>
 #include <AvailabilityMacros.h>
 #include <IOKit/hidsystem/event_status_driver.h>
 #include <dispatch/dispatch.h>
@@ -77,7 +79,6 @@ std::string getProcessName(int pid);
 // TODO: upgrade deprecated function usage in these functions.
 void setZeroSuppressionInterval();
 void avoidSupression();
-void logCursorVisibility();
 void avoidHesitatingCursor();
 
 //
@@ -647,9 +648,9 @@ void OSXComputer::fakeMouseWheel(ScrollDelta delta) const
   }
 }
 
-void OSXComputer::showCursor()
+void OSXComputer::showCursor(const char *reason)
 {
-  LOG_DEBUG("showing cursor");
+  LOG_DEBUG("showing cursor: %s", reason);
 
   CFStringRef propertyString = CFStringCreateWithCString(nullptr, "SetsCursorInBackground", kCFStringEncodingMacRoman);
 
@@ -660,19 +661,21 @@ void OSXComputer::showCursor()
   CGError error = CGDisplayShowCursor(m_displayID);
   if (error != kCGErrorSuccess) {
     LOG_ERR("failed to show cursor, error=%d", error);
+  } else if (m_cursorHideDepth > 0) {
+    --m_cursorHideDepth;
   }
 
   // appears to fix "mouse randomly not showing" bug
   CGAssociateMouseAndMouseCursorPosition(true);
 
-  logCursorVisibility();
+  logCursorState(true, reason, error);
 
   m_cursorHidden = false;
 }
 
-void OSXComputer::hideCursor()
+void OSXComputer::hideCursor(const char *reason)
 {
-  LOG_DEBUG("hiding cursor");
+  LOG_DEBUG("hiding cursor: %s", reason);
 
   CFStringRef propertyString = CFStringCreateWithCString(nullptr, "SetsCursorInBackground", kCFStringEncodingMacRoman);
 
@@ -683,15 +686,124 @@ void OSXComputer::hideCursor()
   CGError error = CGDisplayHideCursor(m_displayID);
   if (error != kCGErrorSuccess) {
     LOG_ERR("failed to hide cursor, error=%d", error);
+  } else {
+    ++m_cursorHideDepth;
   }
 
   // appears to fix "mouse randomly not hiding" bug
   CGAssociateMouseAndMouseCursorPosition(true);
 
-  logCursorVisibility();
+  logCursorState(false, reason, error);
 
   m_cursorHidden = true;
 }
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
+std::string OSXComputer::describeCursorState() const
+{
+  std::string causes;
+  const auto addCause = [&causes](const std::string &cause) {
+    if (!causes.empty())
+      causes += "; ";
+    causes += cause;
+  };
+
+  if (m_cursorHideDepth > 0) {
+    addCause(
+        "Deskflow hid the cursor " + std::to_string(m_cursorHideDepth) +
+        " more time(s) than it showed it (hide/show imbalance)"
+    );
+  }
+
+  if (CGDisplayIsAsleep(m_displayID)) {
+    addCause("the display is asleep");
+  }
+
+  bool screenLocked = false;
+  if (CFDictionaryRef session = CGSessionCopyCurrentDictionary(); session != nullptr) {
+    const auto locked = CFDictionaryGetValue(session, CFSTR("CGSSessionScreenIsLocked"));
+    screenLocked = locked != nullptr && CFGetTypeID(locked) == CFBooleanGetTypeID() &&
+                   CFBooleanGetValue(static_cast<CFBooleanRef>(locked));
+    const auto onConsole = CFDictionaryGetValue(session, kCGSessionOnConsoleKey);
+    if (onConsole != nullptr && CFGetTypeID(onConsole) == CFBooleanGetTypeID() &&
+        !CFBooleanGetValue(static_cast<CFBooleanRef>(onConsole))) {
+      addCause("this login session is not on the console (fast user switching)");
+    }
+    CFRelease(session);
+  }
+  if (screenLocked) {
+    addCause("the screen is locked");
+  }
+
+  CGPoint location = CGPointZero;
+  if (CGEventRef event = CGEventCreate(nullptr); event != nullptr) {
+    location = CGEventGetLocation(event);
+    CFRelease(event);
+  }
+  uint32_t displayCount = 0;
+  CGGetDisplaysWithPoint(location, 0, nullptr, &displayCount);
+  if (displayCount == 0) {
+    addCause("the cursor position is outside every display");
+  }
+
+  if (const auto secureInputApp = getSecureInputApp(); !secureInputApp.empty()) {
+    addCause("secure input is enabled by " + secureInputApp);
+  }
+
+  std::string frontmost = "unknown";
+  @autoreleasepool {
+    NSRunningApplication *app = [[NSWorkspace sharedWorkspace] frontmostApplication];
+    if (app != nil && app.localizedName != nil) {
+      frontmost = app.localizedName.UTF8String;
+    }
+  }
+
+  if (causes.empty()) {
+    addCause(
+        "no Deskflow-side cause found; the frontmost app (" + frontmost +
+        ") or macOS may have hidden it, e.g. typing auto-hide, full-screen video, or a cursor-hiding utility"
+    );
+  }
+
+  char details[256];
+  snprintf(
+      details, sizeof(details), " [frontmost=%s, cursor=%.0f,%.0f, displays at cursor=%u, display=%u, %s]",
+      frontmost.c_str(), location.x, location.y, displayCount, static_cast<unsigned>(m_displayID),
+      m_isPrimary ? "server" : "client"
+  );
+  return causes + details;
+}
+
+void OSXComputer::logCursorState(bool expectVisible, const char *reason, CGError error) const
+{
+  // CGCursorIsVisible is probably deprecated because its unreliable.
+  const bool visible = CGCursorIsVisible();
+
+  if (!expectVisible) {
+    // 隠した直後に見えないのは正常。サーバーからクライアントへ移るたびに警告しない。
+    if (visible) {
+      LOG_DEBUG("cursor still reported visible after hiding (%s)", reason);
+    } else {
+      LOG_DEBUG("cursor hidden as expected (%s), hide depth=%d", reason, m_cursorHideDepth);
+    }
+    return;
+  }
+
+  if (visible) {
+    LOG_DEBUG("cursor visible after showing (%s)", reason);
+    return;
+  }
+
+  std::string cause = describeCursorState();
+  if (error != kCGErrorSuccess) {
+    cause = "CGDisplayShowCursor failed with error " + std::to_string(error) + "; " + cause;
+  }
+  LOG_WARN("cursor may not be visible after showing it (%s): likely cause: %s", reason, cause.c_str());
+}
+
+#pragma GCC diagnostic pop
 
 void OSXComputer::enable()
 {
@@ -716,7 +828,7 @@ void OSXComputer::enable()
   } else {
     // FIXME -- prevent system from entering power save mode
 
-    hideCursor();
+    hideCursor("client enabled, waiting for the server");
 
     // warp the mouse to the cursor center
     fakeMouseMove(m_xCenter, m_yCenter);
@@ -783,7 +895,7 @@ void OSXComputer::enable()
 
 void OSXComputer::disable()
 {
-  showCursor();
+  showCursor("core disabled");
 
   // FIXME -- stop watching jump zones, stop capturing input
 
@@ -836,7 +948,7 @@ void OSXComputer::disable()
 void OSXComputer::enter()
 {
   m_isOnComputer = true;
-  showCursor();
+  showCursor(m_isPrimary ? "returned to the server" : "entered this client from the server");
 
   if (m_isPrimary) {
     restoreInputSource();
@@ -866,7 +978,7 @@ bool OSXComputer::canLeave()
 
 void OSXComputer::leave()
 {
-  hideCursor();
+  hideCursor(m_isPrimary ? "left the server for a client" : "left this client");
 
   if (m_isPrimary) {
     avoidHesitatingCursor();
@@ -1844,7 +1956,7 @@ OSXComputer::handleCGInputEventSecondary(CGEventTapProxy proxy, CGEventType type
     if (pos.x != computer->m_xCenter || pos.y != computer->m_yCenter) {
 
       LOG_DEBUG("show cursor on secondary, type=%d pos=%d,%d", type, pos.x, pos.y);
-      computer->showCursor();
+      computer->showCursor("mouse moved on secondary");
     }
   }
   return event;

@@ -132,8 +132,11 @@ private:
   bool onHotKey(EventRef event) const;
 
   // Added here to allow the carbon cursor hack to be called.
-  void showCursor();
-  void hideCursor();
+  // reason はカーソルが見えない原因をログで特定するための呼び出し元の説明。
+  void showCursor(const char *reason = "unspecified");
+  void hideCursor(const char *reason = "unspecified");
+  void logCursorState(bool expectVisible, const char *reason, CGError error) const;
+  std::string describeCursorState() const;
 
   // map deskflow mouse button to mac buttons
   ButtonID mapDeskflowButtonToMac(uint16_t) const;
@@ -271,6 +274,9 @@ private:
   std::vector<MouseButtonEventMapType> MouseButtonEventMap;
 
   bool m_cursorHidden;
+  // Deskflow 自身が CGDisplayHideCursor を呼んだ回数から CGDisplayShowCursor の回数を引いた値。
+  // macOS は隠した回数を数えているため、1 以上で表示しても見えないままになる。
+  int m_cursorHideDepth = 0;
 
   bool m_navigationGesturesEnabled = false;
   NavigationGestureDirection m_navigationGestureAction1 = NavigationGestureDirection::Left;
