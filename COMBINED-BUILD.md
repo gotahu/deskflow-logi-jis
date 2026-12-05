@@ -64,8 +64,15 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX=/path/to/output
 cmake --build build --parallel 8
 cmake --install build
-codesign --force --deep --sign - /path/to/output/Deskflow.app
+scripts/sign-mac-local.sh /path/to/output/Deskflow.app
 ```
+
+Local signing uses the self-signed "Deskflow Local Signing" certificate in
+the login keychain. Ad-hoc signing (`--sign -`) anchors the designated
+requirement on the cdhash, so macOS drops Accessibility and Input Monitoring
+permissions on every rebuild; the certificate keeps the requirement at
+`identifier "org.deskflow.deskflow" and certificate leaf`, so permissions
+survive updates while the same certificate is used.
 
 A manual Windows x64 GitHub Actions workflow is included in
 .github/workflows/custom-build.yml. It has not been run or verified here.
