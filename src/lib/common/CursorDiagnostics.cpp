@@ -18,7 +18,7 @@ namespace deskflow::cursor {
 
 namespace {
 
-void addCause(std::string &causes, const char *cause)
+[[maybe_unused]] void addCause(std::string &causes, const char *cause)
 {
   if (!causes.empty())
     causes += "; ";
@@ -129,20 +129,14 @@ Snapshot capture()
   CGGetDisplaysWithPoint(location, 0, nullptr, &displays);
   const bool asleep = CGDisplayIsAsleep(CGMainDisplayID());
 
-  snapshot.known = true;
+  // GUI など、カーソルを隠したコア以外のプロセスでは表示中でも false になるため判定に使わない。
+  // コアの OSXComputer は自分で隠した回数を数えて判定し、警告ログに原因を書く。
+  snapshot.known = false;
   snapshot.visible = visible;
-  if (!visible) {
-    if (displays == 0)
-      addCause(snapshot.causes, "the cursor position is outside every display");
-    if (asleep)
-      addCause(snapshot.causes, "the main display is asleep");
-    if (snapshot.causes.empty())
-      addCause(snapshot.causes, "CGCursorIsVisible returned false (unreliable outside the process that hid it)");
-  }
 
   char details[256];
   std::snprintf(
-      details, sizeof(details), "CGCursorIsVisible=%s, pos=%.0f,%.0f, displays at cursor=%u, main display asleep=%s",
+      details, sizeof(details), "CGCursorIsVisible=%s (reference only, unreliable outside the Deskflow core), pos=%.0f,%.0f, displays at cursor=%u, main display asleep=%s",
       visible ? "yes" : "no", location.x, location.y, displays, asleep ? "yes" : "no"
   );
   snapshot.details = details;
