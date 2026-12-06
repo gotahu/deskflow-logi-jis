@@ -88,6 +88,25 @@ private Q_SLOTS:
     QCOMPARE(pixel(back, 1, 0, 2, 1), std::string("\x00\xff\x00\xff", 4));
   }
 
+  void dibWithoutAlphaValuesIsOpaque()
+  {
+    // 透明度を使わないアプリの 32bpp DIB は透明度が 0。透明な画像にせず不透明として扱う。
+    std::string dib(40, '\0');
+    auto put32 = [&dib](size_t o, uint32_t v) {
+      for (int i = 0; i < 4; ++i)
+        dib[o + i] = static_cast<char>((v >> (8 * i)) & 0xff);
+    };
+    put32(0, 40);
+    put32(4, 1);
+    put32(8, 1);
+    dib[12] = 1;
+    dib[14] = 32;
+    dib += std::string("\x10\x20\x30\x00", 4);
+    const auto png = deskflow::win32::dibToPng(dib);
+    QVERIFY2(isPng(png), (std::string("32bpp DIB -> PNG: ") + deskflow::win32::lastImageError()).c_str());
+    QCOMPARE(pixel(deskflow::win32::pngToDib(png), 0, 0, 1, 1), std::string("\x10\x20\x30\xff", 4));
+  }
+
   void brokenImagesFailQuietly()
   {
     QVERIFY(deskflow::win32::pngToDib("not a png").empty());

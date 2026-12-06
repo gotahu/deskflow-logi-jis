@@ -9,6 +9,7 @@
 #include <wincodec.h>
 
 #include <cstdio>
+#include <cstdint>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -115,6 +116,39 @@ void writeLE32(std::string &out, uint32_t v)
     out += static_cast<char>((v >> (8 * i)) & 0xff);
 }
 
+// 32bpp BGRA の画像を container 形式（PNG など）で書き出す。
+std::string encode(IWICImagingFactory *factory, IWICBitmapSource *source, UINT width, UINT height, const GUID &container)
+{
+  ComPtr<IStream> output;
+  if (failed(CreateStreamOnHGlobal(nullptr, TRUE, output.put()), __LINE__))
+    return {};
+  ComPtr<IWICBitmapEncoder> encoder;
+  if (failed(factory->CreateEncoder(container, nullptr, encoder.put()), __LINE__) ||
+      failed(encoder->Initialize(output.get(), WICBitmapEncoderNoCache), __LINE__))
+    return {};
+  ComPtr<IWICBitmapFrameEncode> target;
+  if (failed(encoder->CreateNewFrame(target.put(), nullptr), __LINE__) || failed(target->Initialize(nullptr), __LINE__) ||
+      failed(target->SetSize(width, height), __LINE__))
+    return {};
+  WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
+  if (failed(target->SetPixelFormat(&format), __LINE__) || failed(target->WriteSource(source, nullptr), __LINE__) ||
+      failed(target->Commit(), __LINE__) || failed(encoder->Commit(), __LINE__))
+    return {};
+
+  STATSTG stat{};
+  if (failed(output->Stat(&stat, STATFLAG_NONAME), __LINE__))
+    return {};
+  HGLOBAL global = nullptr;
+  if (failed(GetHGlobalFromStream(output.get(), &global), __LINE__))
+    return {};
+  const auto *bytes = static_cast<const char *>(GlobalLock(global));
+  if (bytes == nullptr)
+    return {};
+  std::string result(bytes, static_cast<size_t>(stat.cbSize.QuadPart));
+  GlobalUnlock(global);
+  return result;
+}
+
 // WIC で画像を読み、別の形式で書き出す。
 std::string reencode(const std::string &input, const GUID &container)
 {
@@ -149,34 +183,51 @@ std::string reencode(const std::string &input, const GUID &container)
       ), __LINE__))
     return {};
 
-  ComPtr<IStream> output;
-  if (failed(CreateStreamOnHGlobal(nullptr, TRUE, output.put()), __LINE__))
-    return {};
-  ComPtr<IWICBitmapEncoder> encoder;
-  if (failed(factory->CreateEncoder(container, nullptr, encoder.put()), __LINE__) ||
-      failed(encoder->Initialize(output.get(), WICBitmapEncoderNoCache), __LINE__))
-    return {};
-  ComPtr<IWICBitmapFrameEncode> target;
-  if (failed(encoder->CreateNewFrame(target.put(), nullptr), __LINE__) || failed(target->Initialize(nullptr), __LINE__) ||
-      failed(target->SetSize(width, height), __LINE__))
-    return {};
-  WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
-  if (failed(target->SetPixelFormat(&format), __LINE__) || failed(target->WriteSource(converted.get(), nullptr), __LINE__) ||
-      failed(target->Commit(), __LINE__) || failed(encoder->Commit(), __LINE__))
-    return {};
+  return encode(factory.get(), converted.get(), width, height, container);
+}
 
-  STATSTG stat{};
-  if (failed(output->Stat(&stat, STATFLAG_NONAME), __LINE__))
+
+// WIC の BMP 読み込みは 32bpp・BI_RGB の透明度を捨てる。透明度が入っていれば自分で読み、
+// すべて 0（透明度を使わないアプリ）なら不透明として扱う。
+std::string alphaDibToPng(const std::string &dib)
+{
+  if (dib.size() < 40 || readLE32(dib, 0) != 40)
     return {};
-  HGLOBAL global = nullptr;
-  if (failed(GetHGlobalFromStream(output.get(), &global), __LINE__))
+  const auto width = static_cast<int32_t>(readLE32(dib, 4));
+  const auto height = static_cast<int32_t>(readLE32(dib, 8));
+  const auto bitCount = static_cast<uint16_t>(static_cast<unsigned char>(dib[14]) | (static_cast<unsigned char>(dib[15]) << 8));
+  if (bitCount != 32 || readLE32(dib, 16) != BI_RGB || width <= 0 || height == 0 || height == INT32_MIN)
     return {};
-  const auto *bytes = static_cast<const char *>(GlobalLock(global));
-  if (bytes == nullptr)
+  const UINT w = static_cast<UINT>(width);
+  const UINT h = static_cast<UINT>(height < 0 ? -height : height);
+  const unsigned long long bytes = 4ULL * w * h;
+  if (bytes > kMaxPixelBytes || dib.size() < 40 + bytes)
     return {};
-  std::string result(bytes, static_cast<size_t>(stat.cbSize.QuadPart));
-  GlobalUnlock(global);
-  return result;
+  const UINT stride = w * 4;
+  std::vector<BYTE> pixels(static_cast<size_t>(bytes));
+  bool hasAlpha = false;
+  for (UINT y = 0; y < h; ++y) {
+    // 高さが正なら下から上の並び。
+    const UINT sourceRow = height > 0 ? h - 1 - y : y;
+    std::memcpy(pixels.data() + static_cast<size_t>(y) * stride, dib.data() + 40 + static_cast<size_t>(sourceRow) * stride, stride);
+  }
+  for (size_t i = 3; i < pixels.size() && !hasAlpha; i += 4)
+    hasAlpha = pixels[i] != 0;
+  if (!hasAlpha)
+    for (size_t i = 3; i < pixels.size(); i += 4)
+      pixels[i] = 0xff;
+
+  ComScope com;
+  if (!com.usable())
+    return {};
+  ComPtr<IWICImagingFactory> factory;
+  if (!createFactory(factory))
+    return {};
+  ComPtr<IWICBitmap> bitmap;
+  if (failed(factory->CreateBitmapFromMemory(w, h, GUID_WICPixelFormat32bppBGRA, stride, static_cast<UINT>(pixels.size()),
+                                             pixels.data(), bitmap.put()), __LINE__))
+    return {};
+  return encode(factory.get(), bitmap.get(), w, h, GUID_ContainerFormatPng);
 }
 
 } // namespace
@@ -211,6 +262,8 @@ std::string trimPng(const std::string &png)
 
 std::string dibToPng(const std::string &dib)
 {
+  if (auto png = alphaDibToPng(dib); !png.empty())
+    return png;
   // CF_DIB には BMP ファイルの 14 バイトのヘッダーがないため、付け足して WIC に読ませる。
   if (dib.size() < 40)
     return {};
