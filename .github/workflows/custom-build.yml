@@ -34,7 +34,7 @@ jobs:
         if: always()
         shell: pwsh
         run: |
-          Get-ChildItem build/src/unittests -Recurse -Filter '*Tests.txt' -ErrorAction SilentlyContinue | ForEach-Object {
+          Get-ChildItem build/src -Recurse -Filter '*Tests.txt' -ErrorAction SilentlyContinue | ForEach-Object {
             Write-Output $_.FullName
             Get-Content $_.FullName -Encoding utf8
           }
