@@ -35,6 +35,7 @@ if(WIN32)
     MSWindowsClipboardFacade.h
     MSWindowsClipboardHTMLConverter.cpp
     MSWindowsClipboardHTMLConverter.h
+    MSWindowsClipboardImage.cpp
     MSWindowsClipboardRawConverter.cpp
     MSWindowsClipboardRawConverter.h
     MSWindowsClipboardUTF16Converter.cpp
