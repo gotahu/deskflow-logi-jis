@@ -45,7 +45,7 @@ jobs:
             Push-Location build/src/lib/platform
             & $exe.FullName -o ClipboardImageTests-direct.txt,txt
             Write-Output "ClipboardImageTests exit code: $LASTEXITCODE"
-            Get-Content ClipboardImageTests-direct.txt -Encoding utf8 -ErrorAction SilentlyContinue"
+            Get-Content ClipboardImageTests-direct.txt -Encoding utf8 -ErrorAction SilentlyContinue
             Pop-Location
           }
       - name: Package portable build
