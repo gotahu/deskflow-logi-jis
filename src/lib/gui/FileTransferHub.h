@@ -17,7 +17,8 @@ public:
   explicit FileTransferHub(QString destination, QObject *parent = nullptr);
   void configure(bool enabled, bool server, const QString &host, quint16 port,
                  const QString &name, const QString &pem, const QString &trustedDb, const QString &bindAddress = {});
-  void sendFiles(const QString &peer, const QStringList &paths);
+  void sendFiles(const QString &peer, const QStringList &paths, const QString &clipboard = {});
+  void setClipboardRoot(const QString &root) { m_clipboardRoot = root; }
   void broadcast(const QJsonObject &control);
   bool sendControl(const QString &peer, const QJsonObject &control);
   void cancel();
@@ -32,6 +33,7 @@ Q_SIGNALS:
   void status(const QString &message);
   void progress(qint64 done, qint64 total);
   void received(const QString &path);
+  void clipboardReceived(const QString &peer, const QString &batch, const QString &path);
   void sent(const QString &name);
   void failed(const QString &message);
 private:
@@ -44,6 +46,7 @@ private:
   void attach(QSslSocket *socket, bool incoming);
   void attempt();
   bool trusted(QSslSocket *socket) const;
+  QString m_clipboardRoot;
   QString m_destination, m_name, m_host, m_trustedDb, m_configKey;
   quint16 m_port = 0;
   bool m_enabled = false, m_serverMode = false;

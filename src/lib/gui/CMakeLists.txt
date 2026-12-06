@@ -139,3 +139,7 @@ target_link_libraries(${target}
     net
     Qt6::Widgets
 )
+if(WIN32)
+  # クリップボードのファイル一覧（DragQueryFileW）
+  target_link_libraries(${target} PRIVATE shell32)
+endif()

@@ -26,6 +26,8 @@
 #include <QHBoxLayout>
 #include <QToolButton>
 #include <QSignalBlocker>
+#include <QDateTime>
+#include <QUuid>
 
 namespace deskflow::gui {
 namespace {
@@ -43,13 +45,19 @@ FileTransferWidget::FileTransferWidget(CoreProcess *core, QWidget *parent)
       m_status(new QLabel(this)), m_preview(new QLabel(nullptr, Qt::ToolTip)),
       m_progress(new QProgressBar(this)), m_history(new QListWidget(this)),
       m_enabled(new QCheckBox(tr("ファイル転送を有効にする"), this)),
-      m_cross(new QCheckBox(tr("画面をまたぐドラッグ＆ドロップ"), this))
+      m_cross(new QCheckBox(tr("画面をまたぐドラッグ＆ドロップ"), this)),
+      m_clipboard(new QCheckBox(tr("コピーしたファイルを相手の画面で貼り付ける"), this)),
+      m_clipboardRoot(QDir(QStandardPaths::writableLocation(QStandardPaths::TempLocation))
+                          .filePath(QStringLiteral("Deskflow Clipboard")))
 {
   setObjectName(QStringLiteral("fileTransfer"));
   setFocusPolicy(Qt::StrongFocus);
   setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Maximum);
   setAcceptDrops(true);
   QDir().mkpath(m_downloads);
+  QDir().mkpath(m_clipboardRoot);
+  m_hub->setClipboardRoot(m_clipboardRoot);
+  pruneClipboardFolders({});
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(8,12,8,8);
   layout->setSpacing(6);
@@ -95,7 +103,7 @@ FileTransferWidget::FileTransferWidget(CoreProcess *core, QWidget *parent)
   footer->addWidget(open); layout->addLayout(footer);
   auto *extra = new QWidget(this); extra->setVisible(false);
   auto *extraLayout = new QVBoxLayout(extra); extraLayout->setContentsMargins(0,4,0,0);
-  extraLayout->addWidget(m_enabled); extraLayout->addWidget(m_cross);
+  extraLayout->addWidget(m_enabled); extraLayout->addWidget(m_cross); extraLayout->addWidget(m_clipboard);
   auto *destination = new QLabel(tr("受信先: %1").arg(QDir::toNativeSeparators(m_downloads)),extra);
   destination->setWordWrap(true); destination->setTextInteractionFlags(Qt::TextSelectableByMouse);
   extraLayout->addWidget(destination);
@@ -114,6 +122,10 @@ FileTransferWidget::FileTransferWidget(CoreProcess *core, QWidget *parent)
   connect(m_enabled, &QCheckBox::toggled, this, [this](bool b) {
     Settings::setValue(Settings::Files::Enabled,b); clearPending(); clearDrag(); configure();
   });
+  m_clipboard->setChecked(Settings::value(Settings::Files::Clipboard).toBool());
+  m_clipboard->setToolTip(tr("Finder やエクスプローラーでコピーしたファイルを、相手の画面へ移ったときに送り、そのまま貼り付けられるようにします。"));
+  connect(m_clipboard, &QCheckBox::toggled, this, [](bool b) { Settings::setValue(Settings::Files::Clipboard, b); });
+  connect(m_hub, &FileTransferHub::clipboardReceived, this, &FileTransferWidget::clipboardFileReceived);
   connect(m_cross, &QCheckBox::toggled, this, [this](bool b) {
     Settings::setValue(Settings::Files::CrossScreen,b); if (!b) clearDrag();
   });
@@ -275,7 +287,7 @@ void FileTransferWidget::clearDrag()
 void FileTransferWidget::input(const QString &kind, const QString &target)
 {
   if (!m_hub->serverMode()) return;
-  if (kind == "Screen") m_activeName = target;
+  if (kind == "Screen") screenChanged(target);
   if (kind == "Press" || kind == "Cancel") clearDrag();
   if (kind == "Drop") { finishDrag(target); m_remoteDrag.clear(); m_preview->hide(); }
   m_hub->broadcast({{"event",kind.toLower()},{"target",target}});
@@ -308,6 +320,10 @@ void FileTransferWidget::networkControl(const QString &peer, const QJsonObject &
       Q_EMIT peerDiagnosticsReceived(peer, o.value("id").toString(), *snapshot);
     return;
   }
+  if (event == "clip-files") {
+    clipboardBatchBegin(peer, o);
+    return;
+  }
   if (event == "arm") {
     if (!m_cross->isChecked()) return;
     if (m_hub->serverMode()) {
@@ -319,7 +335,7 @@ void FileTransferWidget::networkControl(const QString &peer, const QJsonObject &
   }
   // Only the keyboard/mouse server may author pointer/drop events.
   if (m_hub->serverMode()) return;
-  if (event == "screen") m_activeName = o.value("target").toString();
+  if (event == "screen") screenChanged(o.value("target").toString());
   if (event == "press" || event == "cancel") clearDrag();
   if (event == "drop") { finishDrag(o.value("target").toString()); m_remoteDrag.clear(); m_preview->hide(); }
 }
@@ -368,5 +384,84 @@ void FileTransferWidget::scan()
     m_preview->setText(tr("%1\n離すとダウンロードに保存").arg(m_remoteDrag));
     m_preview->adjustSize(); m_preview->move(QCursor::pos()+QPoint(18,18)); m_preview->show();
   } else m_preview->hide();
+}
+void FileTransferWidget::screenChanged(const QString &target)
+{
+  const auto previous = m_activeName;
+  m_activeName = target;
+  const auto local = m_hub->localName();
+  if (previous == local && target != local && m_hub->peers().contains(target)) offerClipboardFiles(target);
+}
+void FileTransferWidget::offerClipboardFiles(const QString &peer)
+{
+  if (!m_enabled->isChecked() || !m_clipboard->isChecked()) return;
+  const auto clipboard = clipboardNativeFiles();
+  // 相手から受け取って載せたものは送り返さない。同じコピーを同じ相手へ二度送らない。
+  if (clipboard.sequence < 0 || clipboard.paths.isEmpty() || clipboard.fromDeskflow) return;
+  if (m_clipboardSent.value(peer, -1) == clipboard.sequence) return;
+  m_clipboardSent.insert(peer, clipboard.sequence);
+  constexpr int kMaxFiles = 256;
+  constexpr qint64 kMaxBytes = 2LL * 1024 * 1024 * 1024;
+  QStringList files;
+  int folders = 0;
+  qint64 total = 0;
+  for (const auto &path : clipboard.paths) {
+    const QFileInfo info(path);
+    if (info.isDir()) { ++folders; continue; }
+    if (!info.isFile()) continue;
+    files.append(info.absoluteFilePath());
+    total += info.size();
+  }
+  if (files.isEmpty()) {
+    if (folders > 0) m_status->setText(tr("フォルダーはクリップボードで渡せません。ZIP にしてからコピーしてください。"));
+    return;
+  }
+  if (files.size() > kMaxFiles || total > kMaxBytes) {
+    m_status->setText(tr("コピーしたファイルが多すぎるか大きすぎるため、クリップボードでは渡しません（%1 件まで・2GB まで）。").arg(kMaxFiles));
+    return;
+  }
+  const auto batch = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  if (!m_hub->sendControl(peer, {{"event", "clip-files"}, {"batch", batch}, {"count", files.size()}})) return;
+  m_hub->sendFiles(peer, files, batch);
+  addHistory(tr("クリップボード: %1 件を %2 へ送信").arg(files.size()).arg(peer));
+  if (folders > 0) m_status->setText(tr("フォルダー %1 件は送りません（ZIP にしてからコピーしてください）。").arg(folders));
+}
+void FileTransferWidget::clipboardBatchBegin(const QString &peer, const QJsonObject &o)
+{
+  const auto batch = o.value("batch").toString();
+  const auto count = o.value("count").toInt();
+  if (!m_clipboard->isChecked() || !deskflow::FileTransferSession::validBatch(batch) || count < 1 || count > 256) return;
+  m_clipboardBatch = batch;
+  m_clipboardPeer = peer;
+  m_clipboardExpected = count;
+  m_clipboardPaths.clear();
+  pruneClipboardFolders(batch);
+}
+void FileTransferWidget::clipboardFileReceived(const QString &peer, const QString &batch, const QString &path)
+{
+  if (batch != m_clipboardBatch || peer != m_clipboardPeer) return; // 古い束、または予告のない束
+  m_clipboardPaths.append(path);
+  m_progress->setValue(100);
+  if (m_clipboardPaths.size() < m_clipboardExpected) return;
+  const auto paths = m_clipboardPaths;
+  m_clipboardBatch.clear();
+  m_clipboardPaths.clear();
+  if (!setClipboardNativeFiles(paths)) return;
+  m_status->setText(tr("%1 からコピーしたファイル %2 件を貼り付けられます。").arg(peer).arg(paths.size()));
+  addHistory(tr("クリップボード: %1 から %2 件を受信").arg(peer).arg(paths.size()));
+}
+void FileTransferWidget::pruneClipboardFolders(const QString &keep)
+{
+  // 受け取ったファイルは一時フォルダーに置く。貼り付け待ちのものを残し、古い束から消す。
+  QDir root(m_clipboardRoot);
+  auto folders = root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Time);
+  int kept = 0;
+  for (const auto &folder : folders) {
+    if (!deskflow::FileTransferSession::validBatch(folder.fileName())) continue;
+    if (folder.fileName() == keep) continue;
+    const bool recent = folder.lastModified().secsTo(QDateTime::currentDateTime()) < 7 * 24 * 3600;
+    if (recent && kept++ < 3) continue;
+    QDir(folder.absoluteFilePath()).removeRecursively();
+  }
 }
 }

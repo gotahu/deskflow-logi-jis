@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: (C) 2026 Deskflow Developers
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 #include "FileTransferSession.h"
+#include <QDir>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QUuid>
@@ -12,7 +13,8 @@ QByteArray json(const QJsonObject &o) { return QJsonDocument(o).toJson(QJsonDocu
 constexpr quint32 maxFrame = 65537;
 }
 FileTransferSession::FileTransferSession(QAbstractSocket *socket, QString destination, QString localName, QObject *parent)
-    : QObject(parent), m_socket(socket), m_local(std::move(localName)), m_received(std::move(destination))
+    : QObject(parent), m_socket(socket), m_local(std::move(localName)), m_downloads(destination),
+      m_received(std::move(destination))
 {
   connect(socket, &QIODevice::readyRead, this, &FileTransferSession::read);
   connect(socket, &QIODevice::bytesWritten, this, [this] { pump(); });
@@ -39,8 +41,13 @@ void FileTransferSession::write(char type, const QByteArray &data)
   if (m_socket->write(packet) != packet.size()) fail(tr("転送データを書き込めませんでした。"));
 }
 void FileTransferSession::sendControl(const QJsonObject &o) { write('C', json(o)); }
-void FileTransferSession::sendFiles(const QStringList &paths)
+bool FileTransferSession::validBatch(const QString &batch)
 {
+  return batch.size() == 36 && !QUuid::fromString(batch).isNull();
+}
+void FileTransferSession::sendFiles(const QStringList &paths, const QString &clipboard)
+{
+  if (!clipboard.isEmpty() && !validBatch(clipboard)) return;
   if (m_failed) return;
   if (m_queue.size() + paths.size() > 1024) { Q_EMIT failed(tr("一度に送るファイルは1024個以内にしてください。")); return; }
   for (const auto &path : paths) {
@@ -49,7 +56,7 @@ void FileTransferSession::sendFiles(const QStringList &paths)
       Q_EMIT failed(tr("送信できないファイルです: %1。フォルダーは ZIP にしてください。").arg(info.fileName()));
       continue;
     }
-    m_queue.enqueue(info.absoluteFilePath());
+    m_queue.enqueue({info.absoluteFilePath(), clipboard});
   }
   pump();
 }
@@ -60,7 +67,8 @@ void FileTransferSession::pump()
   if (m_socket->bytesToWrite() > 262144) return;
   if (!m_source.isOpen()) {
     if (m_queue.isEmpty()) return;
-    const auto path = m_queue.dequeue();
+    const auto [path, clipboard] = m_queue.dequeue();
+    m_sendClipboard = clipboard;
     m_source.setFileName(path);
     if (!m_source.open(QIODevice::ReadOnly)) { fail(tr("ファイルを開けません: %1").arg(path)); return; }
     m_sendId = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -68,7 +76,9 @@ void FileTransferSession::pump()
     m_total = m_remaining = m_source.size();
     m_hash.reset();
     Q_EMIT activityChanged();
-    write('B', json({{"id", m_sendId}, {"name", m_sendName}, {"size", QString::number(m_total)}}));
+    QJsonObject begin{{"id", m_sendId}, {"name", m_sendName}, {"size", QString::number(m_total)}};
+    if (!m_sendClipboard.isEmpty()) begin.insert("clip", m_sendClipboard);
+    write('B', json(begin));
     Q_EMIT status(tr("送信中: %1").arg(m_sendName));
   }
   while (m_remaining > 0 && m_socket->bytesToWrite() <= 262144 && !m_failed) {
@@ -131,8 +141,19 @@ bool FileTransferSession::frame(char type, const QByteArray &data)
     const auto id = o.value("id").toString();
     bool ok = false;
     const auto size = o.value("size").toString().toLongLong(&ok);
+    const auto clipboard = o.value("clip").toString();
+    if (clipboard.isEmpty()) {
+      m_received.setDestination(m_downloads);
+    } else {
+      // 束 ID は UUID に限る。相手の指定したパスは使わず、こちらで決めたフォルダーの直下に作る。
+      if (!validBatch(clipboard) || m_clipboardRoot.isEmpty()) return false;
+      const auto folder = QDir(m_clipboardRoot).filePath(clipboard);
+      if (!QDir().mkpath(folder)) return false;
+      m_received.setDestination(folder);
+    }
     if (id.size() != 36 || !ok || !m_received.begin(o.value("name").toString(), size)) return false;
     m_receiveId = id;
+    m_receiveClipboard = clipboard;
     m_inTotal = size; m_inDone = 0;
     Q_EMIT activityChanged();
     Q_EMIT status(tr("受信中: %1").arg(o.value("name").toString()));
@@ -151,7 +172,9 @@ bool FileTransferSession::frame(char type, const QByteArray &data)
     write('A', json({{"id", m_receiveId}, {"name", QFileInfo(path).fileName()}}));
     m_receiveId.clear();
     Q_EMIT activityChanged();
-    Q_EMIT received(path);
+    if (m_receiveClipboard.isEmpty()) Q_EMIT received(path);
+    else Q_EMIT clipboardReceived(m_receiveClipboard, path);
+    m_receiveClipboard.clear();
     return true;
   }
   if (type == 'A') {

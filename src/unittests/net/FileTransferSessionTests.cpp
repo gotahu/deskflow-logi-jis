@@ -52,6 +52,52 @@ private Q_SLOTS:
     QCOMPARE(QDir(mac.path()).entryList(QDir::Files|QDir::Hidden).size(),1);
     QCOMPARE(QDir(win.path()).entryList(QDir::Files|QDir::Hidden).size(),2);
   }
+  void clipboardBatchGoesToItsOwnFolder()
+  {
+    QTemporaryDir downloads, clipRoot, source;
+    const auto first = source.filePath(QStringLiteral("名簿.xlsx"));
+    const auto second = source.filePath("photo.png");
+    writeFile(first, "xlsx"); writeFile(second, QByteArray(70000, 'p'));
+    QTcpServer listener; QVERIFY(listener.listen(QHostAddress::LocalHost));
+    QTcpSocket left; left.connectToHost(QHostAddress::LocalHost, listener.serverPort());
+    QTRY_VERIFY(listener.hasPendingConnections());
+    std::unique_ptr<QTcpSocket> right(listener.nextPendingConnection());
+    FileTransferSession a(&left, source.path(), "Mac"), b(right.get(), downloads.path(), "Windows");
+    b.setClipboardRoot(clipRoot.path());
+    QSignalSpy received(&b, &FileTransferSession::received), clip(&b, &FileTransferSession::clipboardReceived);
+    QSignalSpy failures(&b, &FileTransferSession::failed);
+    QTRY_COMPARE(a.peerName(), QString("Windows"));
+    const auto batch = QStringLiteral("0f8fad5b-d9cb-469f-a165-70867728950e");
+    a.sendFiles({source.filePath("not-a-path")}, QStringLiteral("../escape")); // 束 ID が UUID でなければ送らない
+    a.sendFiles({first, second}, batch);
+    a.sendFiles({first}); // 通常の転送はダウンロードへ
+    QTRY_COMPARE_WITH_TIMEOUT(clip.size(), 2, 10000);
+    QTRY_COMPARE(received.size(), 1);
+    QCOMPARE(failures.size(), 0);
+    for (const auto &args : clip) {
+      QCOMPARE(args.at(0).toString(), batch);
+      QCOMPARE(QFileInfo(args.at(1).toString()).absolutePath(), QDir(clipRoot.path()).filePath(batch));
+    }
+    QCOMPARE(QFileInfo(clip.at(0).at(1).toString()).fileName(), QStringLiteral("名簿.xlsx"));
+    QCOMPARE(readFile(clip.at(1).at(1).toString()), QByteArray(70000, 'p'));
+    QCOMPARE(QFileInfo(received.first().first().toString()).absolutePath(), QDir(downloads.path()).absolutePath());
+  }
+  void clipboardBatchIsRejectedWithoutClipboardFolder()
+  {
+    QTemporaryDir downloads, source;
+    const auto file = source.filePath("a.txt"); writeFile(file, "a");
+    QTcpServer listener; QVERIFY(listener.listen(QHostAddress::LocalHost));
+    QTcpSocket left; left.connectToHost(QHostAddress::LocalHost, listener.serverPort());
+    QTRY_VERIFY(listener.hasPendingConnections());
+    std::unique_ptr<QTcpSocket> right(listener.nextPendingConnection());
+    FileTransferSession a(&left, source.path(), "Mac"), b(right.get(), downloads.path(), "Windows");
+    QSignalSpy failures(&b, &FileTransferSession::failed), clip(&b, &FileTransferSession::clipboardReceived);
+    QTRY_COMPARE(a.peerName(), QString("Windows"));
+    a.sendFiles({file}, QStringLiteral("0f8fad5b-d9cb-469f-a165-70867728950e"));
+    QTRY_COMPARE_WITH_TIMEOUT(failures.size(), 1, 10000);
+    QCOMPARE(clip.size(), 0);
+    QCOMPARE(QDir(downloads.path()).entryList(QDir::Files | QDir::Hidden).size(), 0);
+  }
   void malformedAndDisconnectedTransfersLeaveNoFile()
   {
     for (const bool oversize : {true,false}) {

@@ -39,6 +39,7 @@ public:
   {
     inline static const auto Enabled = QStringLiteral("files/enabled");
     inline static const auto CrossScreen = QStringLiteral("files/crossScreen");
+    inline static const auto Clipboard = QStringLiteral("files/clipboard");
   };
 
   struct Client
@@ -299,6 +300,7 @@ private:
     , Client::InvertXScroll
     , Files::Enabled
     , Files::CrossScreen
+    , Files::Clipboard
     , Client::ForceJapaneseLayout
     , Client::WindowsAppCommandToCtrl
     , Client::LanguageSync

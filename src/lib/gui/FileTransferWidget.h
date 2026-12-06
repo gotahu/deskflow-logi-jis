@@ -6,6 +6,7 @@
 #include "DiagnosticReport.h"
 #include "gui/core/CoreProcess.h"
 #include <QElapsedTimer>
+#include <QHash>
 #include <QWidget>
 class QComboBox;
 class QLabel;
@@ -38,6 +39,12 @@ private:
   void input(const QString &kind, const QString &target);
   void finishDrag(const QString &target);
   void networkControl(const QString &peer, const QJsonObject &o);
+  // コピーしたファイルを、相手の画面へ移ったときにクリップボードごと渡す。
+  void screenChanged(const QString &target);
+  void offerClipboardFiles(const QString &peer);
+  void clipboardBatchBegin(const QString &peer, const QJsonObject &o);
+  void clipboardFileReceived(const QString &peer, const QString &batch, const QString &path);
+  void pruneClipboardFolders(const QString &keep);
   void updatePeers();
   void addHistory(const QString &text);
   QStringList destinations() const;
@@ -54,7 +61,7 @@ private:
   QPushButton *m_choose, *m_cancel;
   QProgressBar *m_progress;
   QListWidget *m_history;
-  QCheckBox *m_enabled, *m_cross;
+  QCheckBox *m_enabled, *m_cross, *m_clipboard;
   QTimer m_scan, m_configure;
   QList<FileDropArea *> m_edges;
   FileDragGesture m_edgeGesture;
@@ -65,5 +72,9 @@ private:
   QElapsedTimer m_pendingAge;
   QElapsedTimer m_dragAge, m_pulse;
   report::ChunkAssembler m_diagnostics;
+  QString m_clipboardRoot, m_clipboardBatch, m_clipboardPeer;
+  int m_clipboardExpected = 0;
+  QStringList m_clipboardPaths;
+  QHash<QString, qint64> m_clipboardSent; // 相手ごとに、最後に送ったコピーの番号
 };
 }

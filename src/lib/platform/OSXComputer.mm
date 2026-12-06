@@ -37,6 +37,7 @@
 #include "platform/OSXScreenSaver.h"
 
 #include <AppKit/NSEvent.h>
+#include <AppKit/NSPasteboard.h>
 #include <AppKit/NSRunningApplication.h>
 #include <AppKit/NSWorkspace.h>
 #include <AvailabilityMacros.h>
@@ -1113,6 +1114,11 @@ void OSXComputer::checkClipboards()
 {
   LOG_VERBOSE("checking clipboard");
   if (m_pasteboard.synchronize()) {
+    // GUI が相手から受け取ったファイルを載せた変更は、コピー元へ送り返さない。
+    if ([[NSPasteboard generalPasteboard] availableTypeFromArray:@[ @"com.deskflow.clipboard-files" ]] != nil) {
+      LOG_DEBUG("clipboard changed by the file clipboard bridge, not grabbing");
+      return;
+    }
     LOG_DEBUG("clipboard changed");
     sendClipboardEvent(EventTypes::ClipboardGrabbed, kClipboardClipboard);
     sendClipboardEvent(EventTypes::ClipboardGrabbed, kClipboardSelection);

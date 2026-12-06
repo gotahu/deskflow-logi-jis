@@ -109,6 +109,7 @@ void FileTransferHub::attach(QSslSocket *socket, bool incoming)
   connect(socket, &QSslSocket::encrypted, this, [this, socket] {
     if (!trusted(socket)) { socket->abort(); Q_EMIT failed(tr("Deskflow で未承認の相手からの転送接続を拒否しました。")); return; }
     auto *session = new deskflow::FileTransferSession(socket, m_destination, m_name, socket);
+    session->setClipboardRoot(m_clipboardRoot);
     m_sessions.insert(session);
     connect(session, &QObject::destroyed, this, [this, session] {
       if (m_sessions.remove(session)) Q_EMIT peersChanged();
@@ -127,6 +128,10 @@ void FileTransferHub::attach(QSslSocket *socket, bool incoming)
     connect(session, &deskflow::FileTransferSession::status, this, &FileTransferHub::status);
     connect(session, &deskflow::FileTransferSession::progress, this, &FileTransferHub::progress);
     connect(session, &deskflow::FileTransferSession::received, this, &FileTransferHub::received);
+    connect(session, &deskflow::FileTransferSession::clipboardReceived, this,
+            [this, session](const QString &batch, const QString &path) {
+              Q_EMIT clipboardReceived(session->peerName(), batch, path);
+            });
     connect(session, &deskflow::FileTransferSession::sent, this, &FileTransferHub::sent);
     connect(session, &deskflow::FileTransferSession::failed, this, &FileTransferHub::failed);
     connect(socket, &QAbstractSocket::disconnected, this, [this, session] {
@@ -166,9 +171,9 @@ QStringList FileTransferHub::peers() const
   result.sort();
   return result;
 }
-void FileTransferHub::sendFiles(const QString &peer, const QStringList &paths)
+void FileTransferHub::sendFiles(const QString &peer, const QStringList &paths, const QString &clipboard)
 {
-  for (auto *session : m_sessions) if (session->peerName() == peer) { session->sendFiles(paths); return; }
+  for (auto *session : m_sessions) if (session->peerName() == peer) { session->sendFiles(paths, clipboard); return; }
   Q_EMIT failed(tr("送信先が接続されていません。両側の Deskflow を確認してください。"));
 }
 bool FileTransferHub::sendControl(const QString &peer, const QJsonObject &control)

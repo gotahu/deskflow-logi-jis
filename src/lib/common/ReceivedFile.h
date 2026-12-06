@@ -15,6 +15,8 @@ class ReceivedFile
 {
 public:
   explicit ReceivedFile(QString destination);
+  // 次の begin() から使う保存先（クリップボード用の一時フォルダーへ切り替える）。
+  void setDestination(QString destination) { m_destination = std::move(destination); }
   bool begin(const QString &name, qint64 size);
   bool append(const QByteArray &data);
   QString finish(const QByteArray &sha256);
