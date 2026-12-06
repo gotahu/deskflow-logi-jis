@@ -37,7 +37,9 @@ uint32_t le32(const std::string &d, size_t o)
 std::string pixel(const std::string &dib, int x, int y, int width, int height)
 {
   const size_t row = static_cast<size_t>(height - 1 - y);
-  return dib.substr(40 + (row * width + x) * 4, 4);
+  const size_t at = 40 + (row * width + x) * 4;
+  // 変換に失敗して短いときは例外で落とさず、比較の失敗として表示させる。
+  return at + 4 <= dib.size() ? dib.substr(at, 4) : std::string("(short)");
 }
 #endif
 } // namespace
@@ -50,6 +52,7 @@ private Q_SLOTS:
   void pngBecomesClassicDibAndBack()
   {
     const auto dib = deskflow::win32::pngToDib(kPng);
+    QVERIFY2(!dib.empty(), (std::string("PNG -> DIB: ") + deskflow::win32::lastImageError()).c_str());
     QCOMPARE(dib.size(), size_t(40 + 3 * 2 * 4));
     QCOMPARE(le32(dib, 0), 40u); // BITMAPINFOHEADER（V5 ではない）
     QCOMPARE(le32(dib, 4), 3u);
@@ -59,7 +62,7 @@ private Q_SLOTS:
     QCOMPARE(pixel(dib, 1, 1, 3, 2), std::string("\x00\x00\x00\xff", 4)); // 黒
 
     const auto png = deskflow::win32::dibToPng(dib);
-    QVERIFY(isPng(png));
+    QVERIFY2(isPng(png), (std::string("DIB -> PNG: ") + deskflow::win32::lastImageError()).c_str());
     QCOMPARE(deskflow::win32::pngToDib(png), dib);
   }
 
@@ -78,8 +81,9 @@ private Q_SLOTS:
     dib[14] = 24;
     dib += std::string("\x00\x00\xff\x00\xff\x00\x00\x00", 8); // 赤・緑 + 2 バイトの詰め物
     const auto png = deskflow::win32::dibToPng(dib);
-    QVERIFY(isPng(png));
+    QVERIFY2(isPng(png), (std::string("24bpp DIB -> PNG: ") + deskflow::win32::lastImageError()).c_str());
     const auto back = deskflow::win32::pngToDib(png);
+    QCOMPARE(back.size(), size_t(40 + 2 * 1 * 4));
     QCOMPARE(pixel(back, 0, 0, 2, 1), std::string("\x00\x00\xff\xff", 4));
     QCOMPARE(pixel(back, 1, 0, 2, 1), std::string("\x00\xff\x00\xff", 4));
   }

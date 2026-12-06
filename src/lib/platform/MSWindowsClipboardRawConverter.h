@@ -47,6 +47,8 @@ public:
 };
 
 namespace deskflow::win32 {
+// 直前の画像変換で失敗した手順（診断用）。
+std::string lastImageError();
 // どちらも失敗したら空を返す。DIB は BITMAPINFOHEADER から始まる CF_DIB の中身。
 std::string dibToPng(const std::string &dib);
 std::string pngToDib(const std::string &png);

@@ -8,13 +8,27 @@
 #include <objidl.h>
 #include <wincodec.h>
 
+#include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace {
 
 // 32bpp に展開したとき 1 GiB を超える画像は扱わない。
 constexpr unsigned long long kMaxPixelBytes = 1024ULL * 1024ULL * 1024ULL;
+
+// 最後に失敗した WIC の手順（ソースの行番号と HRESULT）。テストとログで原因を示す。
+thread_local std::string g_lastError;
+bool failed(HRESULT hr, int line)
+{
+  if (SUCCEEDED(hr))
+    return false;
+  char text[64];
+  std::snprintf(text, sizeof(text), "line %d: hr=0x%08lx", line, static_cast<unsigned long>(hr));
+  g_lastError = text;
+  return true;
+}
 
 template <typename T> class ComPtr
 {
@@ -62,7 +76,10 @@ public:
   }
   bool usable() const
   {
-    return SUCCEEDED(m_hr) || m_hr == RPC_E_CHANGED_MODE;
+    if (SUCCEEDED(m_hr) || m_hr == RPC_E_CHANGED_MODE)
+      return true;
+    failed(m_hr, __LINE__);
+    return false;
   }
 
 private:
@@ -71,10 +88,10 @@ private:
 
 bool createFactory(ComPtr<IWICImagingFactory> &factory)
 {
-  return SUCCEEDED(CoCreateInstance(
+  return !failed(CoCreateInstance(
       CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_IWICImagingFactory,
       reinterpret_cast<void **>(factory.put())
-  ));
+  ), __LINE__);
 }
 
 HGLOBAL toGlobal(const std::string &data)
@@ -132,50 +149,50 @@ std::string reencode(const std::string &input, const GUID &container)
     return {};
 
   ComPtr<IWICStream> source;
-  if (FAILED(factory->CreateStream(source.put())) ||
-      FAILED(source->InitializeFromMemory(
+  if (failed(factory->CreateStream(source.put()), __LINE__) ||
+      failed(source->InitializeFromMemory(
           reinterpret_cast<BYTE *>(const_cast<char *>(input.data())), static_cast<DWORD>(input.size())
-      )))
+      ), __LINE__))
     return {};
   ComPtr<IWICBitmapDecoder> decoder;
-  if (FAILED(factory->CreateDecoderFromStream(source.get(), nullptr, WICDecodeMetadataCacheOnDemand, decoder.put())))
+  if (failed(factory->CreateDecoderFromStream(source.get(), nullptr, WICDecodeMetadataCacheOnDemand, decoder.put()), __LINE__))
     return {};
   ComPtr<IWICBitmapFrameDecode> frame;
-  if (FAILED(decoder->GetFrame(0, frame.put())))
+  if (failed(decoder->GetFrame(0, frame.put()), __LINE__))
     return {};
   UINT width = 0, height = 0;
-  if (FAILED(frame->GetSize(&width, &height)) || width == 0 || height == 0 ||
+  if (failed(frame->GetSize(&width, &height), __LINE__) || width == 0 || height == 0 ||
       4ULL * width * height > kMaxPixelBytes)
     return {};
 
   ComPtr<IWICFormatConverter> converted;
-  if (FAILED(factory->CreateFormatConverter(converted.put())) ||
-      FAILED(converted->Initialize(
+  if (failed(factory->CreateFormatConverter(converted.put()), __LINE__) ||
+      failed(converted->Initialize(
           frame.get(), GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom
-      )))
+      ), __LINE__))
     return {};
 
   ComPtr<IStream> output;
-  if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, output.put())))
+  if (failed(CreateStreamOnHGlobal(nullptr, TRUE, output.put()), __LINE__))
     return {};
   ComPtr<IWICBitmapEncoder> encoder;
-  if (FAILED(factory->CreateEncoder(container, nullptr, encoder.put())) ||
-      FAILED(encoder->Initialize(output.get(), WICBitmapEncoderNoCache)))
+  if (failed(factory->CreateEncoder(container, nullptr, encoder.put()), __LINE__) ||
+      failed(encoder->Initialize(output.get(), WICBitmapEncoderNoCache), __LINE__))
     return {};
   ComPtr<IWICBitmapFrameEncode> target;
-  if (FAILED(encoder->CreateNewFrame(target.put(), nullptr)) || FAILED(target->Initialize(nullptr)) ||
-      FAILED(target->SetSize(width, height)))
+  if (failed(encoder->CreateNewFrame(target.put(), nullptr), __LINE__) || failed(target->Initialize(nullptr), __LINE__) ||
+      failed(target->SetSize(width, height), __LINE__))
     return {};
   WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
-  if (FAILED(target->SetPixelFormat(&format)) || FAILED(target->WriteSource(converted.get(), nullptr)) ||
-      FAILED(target->Commit()) || FAILED(encoder->Commit()))
+  if (failed(target->SetPixelFormat(&format), __LINE__) || failed(target->WriteSource(converted.get(), nullptr), __LINE__) ||
+      failed(target->Commit(), __LINE__) || failed(encoder->Commit(), __LINE__))
     return {};
 
   STATSTG stat{};
-  if (FAILED(output->Stat(&stat, STATFLAG_NONAME)))
+  if (failed(output->Stat(&stat, STATFLAG_NONAME), __LINE__))
     return {};
   HGLOBAL global = nullptr;
-  if (FAILED(GetHGlobalFromStream(output.get(), &global)))
+  if (failed(GetHGlobalFromStream(output.get(), &global), __LINE__))
     return {};
   const auto *bytes = static_cast<const char *>(GlobalLock(global));
   if (bytes == nullptr)
@@ -188,6 +205,11 @@ std::string reencode(const std::string &input, const GUID &container)
 } // namespace
 
 namespace deskflow::win32 {
+
+std::string lastImageError()
+{
+  return g_lastError;
+}
 
 std::string trimPng(const std::string &png)
 {
@@ -249,31 +271,31 @@ std::string pngToDib(const std::string &png)
   if (!createFactory(factory))
     return {};
   ComPtr<IWICStream> source;
-  if (FAILED(factory->CreateStream(source.put())) ||
-      FAILED(source->InitializeFromMemory(
+  if (failed(factory->CreateStream(source.put()), __LINE__) ||
+      failed(source->InitializeFromMemory(
           reinterpret_cast<BYTE *>(const_cast<char *>(png.data())), static_cast<DWORD>(png.size())
-      )))
+      ), __LINE__))
     return {};
   ComPtr<IWICBitmapDecoder> decoder;
-  if (FAILED(factory->CreateDecoderFromStream(source.get(), nullptr, WICDecodeMetadataCacheOnDemand, decoder.put())))
+  if (failed(factory->CreateDecoderFromStream(source.get(), nullptr, WICDecodeMetadataCacheOnDemand, decoder.put()), __LINE__))
     return {};
   ComPtr<IWICBitmapFrameDecode> frame;
-  if (FAILED(decoder->GetFrame(0, frame.put())))
+  if (failed(decoder->GetFrame(0, frame.put()), __LINE__))
     return {};
   UINT width = 0, height = 0;
-  if (FAILED(frame->GetSize(&width, &height)) || width == 0 || height == 0 ||
+  if (failed(frame->GetSize(&width, &height), __LINE__) || width == 0 || height == 0 ||
       4ULL * width * height > kMaxPixelBytes)
     return {};
   ComPtr<IWICFormatConverter> converted;
-  if (FAILED(factory->CreateFormatConverter(converted.put())) ||
-      FAILED(converted->Initialize(
+  if (failed(factory->CreateFormatConverter(converted.put()), __LINE__) ||
+      failed(converted->Initialize(
           frame.get(), GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom
-      )))
+      ), __LINE__))
     return {};
 
   const UINT stride = width * 4;
   std::vector<BYTE> pixels(static_cast<size_t>(stride) * height);
-  if (FAILED(converted->CopyPixels(nullptr, stride, static_cast<UINT>(pixels.size()), pixels.data())))
+  if (failed(converted->CopyPixels(nullptr, stride, static_cast<UINT>(pixels.size()), pixels.data()), __LINE__))
     return {};
 
   std::string dib;
