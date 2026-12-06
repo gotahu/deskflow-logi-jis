@@ -35,6 +35,8 @@ if(WIN32)
     MSWindowsClipboardFacade.h
     MSWindowsClipboardHTMLConverter.cpp
     MSWindowsClipboardHTMLConverter.h
+    MSWindowsClipboardRawConverter.cpp
+    MSWindowsClipboardRawConverter.h
     MSWindowsClipboardUTF16Converter.cpp
     MSWindowsClipboardUTF16Converter.h
     MSWindowsComputer.cpp
@@ -76,6 +78,8 @@ elseif(APPLE)
     OSXClipboardBMPConverter.h
     OSXClipboardHTMLConverter.cpp
     OSXClipboardHTMLConverter.h
+    OSXClipboardRawConverter.cpp
+    OSXClipboardRawConverter.h
     OSXClipboardTextConverter.cpp
     OSXClipboardTextConverter.h
     OSXClipboardUTF8Converter.cpp
@@ -184,6 +188,10 @@ endif()
 add_library(platform STATIC ${PLATFORM_SOURCES})
 
 target_link_libraries(platform PUBLIC client ${libs})
+if(WIN32)
+  # クリップボードの PNG と CF_DIB の変換に WIC を使う。
+  target_link_libraries(platform PRIVATE windowscodecs ole32)
+endif()
 
 if(UNIX)
   target_link_libraries(platform PRIVATE net app)

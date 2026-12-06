@@ -18,7 +18,23 @@ create_test(
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/platform"
 )
 
+# CF_HTML の変換は文字列だけなので全 OS でテストする。
+create_test(
+  NAME ClipboardHtmlTests
+  DEPENDS platform
+  LIBS base arch
+  SOURCE ClipboardHtmlTests.cpp
+  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/platform"
+)
+
 if (WIN32)
+  create_test(
+    NAME ClipboardImageTests
+    DEPENDS platform
+    LIBS base arch
+    SOURCE ClipboardImageTests.cpp
+    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/platform"
+  )
   create_test(
     NAME MSWindowsLanguageTests
     DEPENDS platform
@@ -34,6 +50,13 @@ if (WIN32)
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/platform"
   )
 elseif(APPLE)
+  create_test(
+    NAME ClipboardImageTests
+    DEPENDS platform
+    LIBS base arch
+    SOURCE ClipboardImageTests.cpp
+    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/platform"
+  )
   create_test(
     NAME OSXClipboardTests
     DEPENDS platform

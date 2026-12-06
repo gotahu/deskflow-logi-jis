@@ -90,12 +90,29 @@ std::string IClipboard::marshall(const IClipboard *clipboard)
   if (clipboard->open(0)) {
 
     // compute size of marshalled data
+    std::vector<bool> included(totalClipboardFormats, false);
+    for (uint32_t format = 0; format != totalClipboardFormats; ++format) {
+      if (clipboard->has(static_cast<IClipboard::Format>(format))) {
+        included[format] = true;
+        formatData[format] = clipboard->get(static_cast<IClipboard::Format>(format));
+      }
+    }
+
+    // 無圧縮の Bitmap は PNG の数倍から数十倍になり、共有の上限を超えやすい。
+    // PNG があるときは、古い版の相手向けに小さい Bitmap だけを残す。
+    const auto png = static_cast<uint32_t>(Format::PNG);
+    const auto bitmap = static_cast<uint32_t>(Format::Bitmap);
+    if (included[png] && !formatData[png].empty() && included[bitmap] &&
+        formatData[bitmap].size() > kMaxBitmapAlongsidePng) {
+      included[bitmap] = false;
+      formatData[bitmap].clear();
+    }
+
     uint32_t size = 4;
     uint32_t numFormats = 0;
     for (uint32_t format = 0; format != totalClipboardFormats; ++format) {
-      if (clipboard->has(static_cast<IClipboard::Format>(format))) {
+      if (included[format]) {
         ++numFormats;
-        formatData[format] = clipboard->get(static_cast<IClipboard::Format>(format));
         size += 4 + 4 + (uint32_t)formatData[format].size();
       }
     }
@@ -106,7 +123,7 @@ std::string IClipboard::marshall(const IClipboard *clipboard)
     // marshall the data
     writeUInt32(&data, numFormats);
     for (uint32_t format = 0; format != totalClipboardFormats; ++format) {
-      if (clipboard->has(static_cast<IClipboard::Format>(format))) {
+      if (included[format]) {
         writeUInt32(&data, format);
         writeUInt32(&data, (uint32_t)formatData[format].size());
         data += formatData[format];

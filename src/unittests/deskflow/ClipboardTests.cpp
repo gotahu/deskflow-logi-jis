@@ -231,3 +231,57 @@ void ClipboardTests::equalClipboards()
 }
 
 QTEST_MAIN(ClipboardTests)
+
+void ClipboardTests::largeBitmapIsReplacedByPng()
+{
+  Clipboard clipboard;
+  clipboard.open(0);
+  clipboard.add(IClipboard::Format::Bitmap, std::string(IClipboard::kMaxBitmapAlongsidePng + 1, 'b'));
+  clipboard.add(IClipboard::Format::PNG, std::string("\x89PNG small", 11));
+  clipboard.close();
+
+  Clipboard received;
+  received.unmarshall(clipboard.marshall(), 0);
+  received.open(0);
+  QVERIFY(!received.has(IClipboard::Format::Bitmap));
+  QCOMPARE(received.get(IClipboard::Format::PNG), std::string("\x89PNG small", 11));
+  received.close();
+}
+
+void ClipboardTests::smallBitmapStaysForOlderPeers()
+{
+  Clipboard clipboard;
+  clipboard.open(0);
+  clipboard.add(IClipboard::Format::Bitmap, std::string(1000, 'b'));
+  clipboard.add(IClipboard::Format::PNG, "png");
+  clipboard.close();
+
+  Clipboard received;
+  received.unmarshall(clipboard.marshall(), 0);
+  received.open(0);
+  QCOMPARE(received.get(IClipboard::Format::Bitmap).size(), size_t(1000));
+  QCOMPARE(received.get(IClipboard::Format::PNG), std::string("png"));
+  received.close();
+}
+
+void ClipboardTests::newFormatsRoundTripAndUnknownAreSkipped()
+{
+  Clipboard clipboard;
+  clipboard.open(0);
+  clipboard.add(IClipboard::Format::Text, "text");
+  clipboard.add(IClipboard::Format::RTF, "{\\rtf1 bold}");
+  clipboard.close();
+  auto data = clipboard.marshall();
+
+  // 将来の版が足した形式（番号 99）を末尾に付けても、知っている形式は読める。
+  data[3] = static_cast<char>(data[3] + 1);
+  data += std::string("\0\0\0\x63\0\0\0\x03", 8);
+  data += "new";
+
+  Clipboard received;
+  received.unmarshall(data, 0);
+  received.open(0);
+  QCOMPARE(received.get(IClipboard::Format::Text), std::string("text"));
+  QCOMPARE(received.get(IClipboard::Format::RTF), std::string("{\\rtf1 bold}"));
+  received.close();
+}

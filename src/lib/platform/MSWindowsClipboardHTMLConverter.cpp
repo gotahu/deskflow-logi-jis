@@ -6,6 +6,7 @@
  */
 
 #include "platform/MSWindowsClipboardHTMLConverter.h"
+#include "platform/ClipboardHtml.h"
 
 #include <base/String.h>
 
@@ -30,49 +31,14 @@ UINT MSWindowsClipboardHTMLConverter::getWin32Format() const
 
 std::string MSWindowsClipboardHTMLConverter::doFromIClipboard(const std::string &data) const
 {
-  // prepare to CF_HTML format prefix and suffix
-  std::string prefix(
-      "Version:0.9\r\nStartHTML:0000000105\r\n"
-      "EndHTML:ZZZZZZZZZZ\r\n"
-      "StartFragment:XXXXXXXXXX\r\nEndFragment:YYYYYYYYYY\r\n"
-      "<!DOCTYPE><HTML><BODY><!--StartFragment-->"
-  );
-  std::string suffix("<!--EndFragment--></BODY></HTML>\r\n");
-
-  // Get byte offsets for header
-  uint32_t StartFragment = (uint32_t)prefix.size();
-  uint32_t EndFragment = StartFragment + (uint32_t)data.size();
-  // StartHTML is constant by the design of the prefix
-  uint32_t EndHTML = EndFragment + (uint32_t)suffix.size();
-
-  prefix.replace(prefix.find("XXXXXXXXXX"), 10, deskflow::string::sprintf("%010u", StartFragment));
-  prefix.replace(prefix.find("YYYYYYYYYY"), 10, deskflow::string::sprintf("%010u", EndFragment));
-  prefix.replace(prefix.find("ZZZZZZZZZZ"), 10, deskflow::string::sprintf("%010u", EndHTML));
-
-  // concatenate
-  prefix += data;
-  prefix += suffix;
-  return prefix;
+  // Excel などの文書全体を <head> の書式定義ごと渡す（入れ子の <html> にしない）。
+  return deskflow::clipboard_html::toCfHtml(data);
 }
 
 std::string MSWindowsClipboardHTMLConverter::doToIClipboard(const std::string &data) const
 {
-  // get fragment start/end args
-  std::string startArg = findArg(data, "StartFragment");
-  std::string endArg = findArg(data, "EndFragment");
-  if (startArg.empty() || endArg.empty()) {
-    return std::string();
-  }
-
-  // convert args to integers
-  int32_t start = (int32_t)atoi(startArg.c_str());
-  int32_t end = (int32_t)atoi(endArg.c_str());
-  if (start <= 0 || end <= 0 || start >= end) {
-    return std::string();
-  }
-
-  // extract the fragment
-  return data.substr(start, end - start);
+  // 書式定義を捨てないよう、文書全体があればそれを返す。
+  return deskflow::clipboard_html::fromCfHtml(data);
 }
 
 std::string MSWindowsClipboardHTMLConverter::findArg(const std::string &data, const std::string &name) const

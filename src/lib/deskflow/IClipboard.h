@@ -27,6 +27,9 @@ public:
   */
   using Time = uint32_t;
 
+  //! PNG と一緒に送る Bitmap の上限（これより大きい Bitmap は PNG だけにする）
+  static constexpr size_t kMaxBitmapAlongsidePng = 2 * 1024 * 1024;
+
   //! Clipboard formats
   /*!
   The list of known clipboard formats.  TotalFormats must be last and
@@ -42,6 +45,8 @@ public:
   14 byte header (i.e. starting at the INFOHEADER) and with the image
   data immediately following the 40 byte INFOHEADER.
 
+  \c PNG is a complete PNG file.  \c RTF is a complete RTF document.
+
   \c kHTML is a text format encoded in UTF-8 and containing a valid
   HTML fragment (but not necessarily a complete HTML document).
   Newlines are LF.
@@ -51,7 +56,10 @@ public:
     Text,        //!< Text format, UTF-8, newline is LF
     HTML,        //!< HTML format, HTML fragment, UTF-8, newline is LF
     Bitmap,      //!< Bitmap format, BMP 24/32bpp, BI_RGB
+    PNG,         //!< PNG file bytes; much smaller than Bitmap for screenshots
+    RTF,         //!< Rich Text Format bytes (ASCII with escapes)
     TotalFormats //!< The number of clipboard formats supported
+    // 新しい形式は必ず TotalFormats の直前に足す。古い版は知らない番号を読み飛ばす。
   };
 
   //! @name manipulators

@@ -11,6 +11,7 @@
 #include "base/Log.h"
 #include "platform/OSXClipboardBMPConverter.h"
 #include "platform/OSXClipboardHTMLConverter.h"
+#include "platform/OSXClipboardRawConverter.h"
 #include "platform/OSXClipboardTextConverter.h"
 #include "platform/OSXClipboardUTF16Converter.h"
 #include "platform/OSXClipboardUTF8Converter.h"
@@ -23,6 +24,10 @@ OSXClipboard::OSXClipboard() : m_time(0), m_pboard(nullptr)
 {
   m_converters.push_back(new OSXClipboardHTMLConverter);
   m_converters.push_back(new OSXClipboardBMPConverter);
+  // PNG は Bitmap よりずっと小さい。TIFF しかないときは PNG に直して送る。
+  m_converters.push_back(new OSXClipboardRawConverter(IClipboard::Format::PNG, CFSTR("public.png")));
+  m_converters.push_back(new OSXClipboardTiffPngConverter);
+  m_converters.push_back(new OSXClipboardRawConverter(IClipboard::Format::RTF, CFSTR("public.rtf")));
   m_converters.push_back(new OSXClipboardUTF8Converter);
   m_converters.push_back(new OSXClipboardUTF16Converter);
   m_converters.push_back(new OSXClipboardTextConverter);
@@ -96,6 +101,10 @@ void OSXClipboard::add(Format format, const std::string &data)
     // skip converters for other formats
     if (converter->getFormat() == format) {
       std::string osXData = converter->fromIClipboard(data);
+      if (osXData.empty() && !data.empty()) {
+        LOG_DEBUG("skipped clipboard format %d: conversion failed", format);
+        continue;
+      }
       CFStringRef flavorType = converter->getOSXFormat();
       CFDataRef dataRef = CFDataCreate(kCFAllocatorDefault, (uint8_t *)osXData.data(), osXData.size());
       PasteboardItemID itemID = 0;

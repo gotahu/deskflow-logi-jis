@@ -12,6 +12,7 @@
 #include "platform/MSWindowsClipboardBitmapConverter.h"
 #include "platform/MSWindowsClipboardFacade.h"
 #include "platform/MSWindowsClipboardHTMLConverter.h"
+#include "platform/MSWindowsClipboardRawConverter.h"
 #include "platform/MSWindowsClipboardUTF16Converter.h"
 
 //
@@ -30,6 +31,10 @@ MSWindowsClipboard::MSWindowsClipboard(HWND window)
   m_converters.push_back(new MSWindowsClipboardUTF16Converter);
   m_converters.push_back(new MSWindowsClipboardBitmapConverter);
   m_converters.push_back(new MSWindowsClipboardHTMLConverter);
+  // 名前つきの "PNG" を優先し、なければ CF_DIB から PNG を作る。受けた PNG は両方に載せる。
+  m_converters.push_back(new MSWindowsClipboardRawConverter(IClipboard::Format::PNG, L"PNG"));
+  m_converters.push_back(new MSWindowsClipboardPngDibConverter);
+  m_converters.push_back(new MSWindowsClipboardRawConverter(IClipboard::Format::RTF, L"Rich Text Format"));
 }
 
 MSWindowsClipboard::~MSWindowsClipboard()
@@ -100,8 +105,8 @@ void MSWindowsClipboard::add(Format format, const std::string &data)
       if (win32Data != nullptr) {
         LOG_DEBUG("add %d bytes to clipboard format: %d", data.size(), format);
         m_facade->write(win32Data, converter->getWin32Format());
+        // PNG のように 1 つの形式を複数の Windows 形式で載せるものがあるため、続けて試す。
         isSucceeded = true;
-        break;
       } else {
         LOG_DEBUG("failed to convert clipboard data to platform format");
       }
@@ -172,7 +177,8 @@ std::string MSWindowsClipboard::get(Format format) const
   for (ConverterList::const_iterator index = m_converters.begin(); index != m_converters.end(); ++index) {
 
     converter = *index;
-    if (converter->getFormat() == format) {
+    // 同じ形式の変換が複数あるときは、いま実際に載っている Windows 形式のものを使う。
+    if (converter->getFormat() == format && IsClipboardFormatAvailable(converter->getWin32Format())) {
       break;
     }
     converter = nullptr;
