@@ -38,6 +38,15 @@ jobs:
             Write-Output $_.FullName
             Get-Content $_.FullName -Encoding utf8
           }
+          # 画像変換テストは出力なしで終わることがあったため、直接実行して終了コードと依存 DLL を示す。
+          $exe = Get-ChildItem build/src/unittests -Recurse -Filter 'ClipboardImageTests.exe' | Select-Object -First 1
+          if ($exe) {
+            dumpbin /dependents $exe.FullName | Select-String '\.dll'
+            Push-Location build/src/lib/platform
+            & $exe.FullName -v2 2>&1 | ForEach-Object { "$_" }
+            Write-Output "ClipboardImageTests exit code: $LASTEXITCODE"
+            Pop-Location
+          }
       - name: Package portable build
         run: cpack --config build/CPackConfig.cmake -G 7Z -B build
       - uses: actions/upload-artifact@v4
