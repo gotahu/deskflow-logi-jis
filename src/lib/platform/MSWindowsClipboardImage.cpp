@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -63,29 +64,29 @@ private:
   T *m_ptr = nullptr;
 };
 
-class ComScope
+// WIC は COM を使う。呼び出し元（コアのメインスレッド）で CoInitialize／CoUninitialize すると、
+// その間にスレッド宛てのメッセージが吸い取られ、ソケットの「データ到着」の知らせが消えて
+// 受信が止まる（r9 で接続が 9 秒ごとに切れた原因）。そこで変換は使い捨てのスレッドで行い、
+// 呼び出し元のスレッドの COM とメッセージには触れない。
+template <typename Work> std::string inComThread(Work &&work)
 {
-public:
-  ComScope() : m_hr(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))
-  {
-  }
-  ~ComScope()
-  {
-    // RPC_E_CHANGED_MODE は別の方式で初期化済み。その場合は自分で解除しない。
-    if (SUCCEEDED(m_hr))
-      CoUninitialize();
-  }
-  bool usable() const
-  {
-    if (SUCCEEDED(m_hr) || m_hr == RPC_E_CHANGED_MODE)
-      return true;
-    failed(m_hr, __LINE__);
-    return false;
-  }
-
-private:
-  HRESULT m_hr;
-};
+  std::string result;
+  std::string error;
+  std::thread worker([&] {
+    const HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (failed(hr, __LINE__)) {
+      error = g_lastError;
+      return;
+    }
+    g_lastError.clear();
+    result = work();
+    error = g_lastError;
+    CoUninitialize();
+  });
+  worker.join();
+  g_lastError = error;
+  return result;
+}
 
 bool createFactory(ComPtr<IWICImagingFactory> &factory)
 {
@@ -152,8 +153,7 @@ std::string encode(IWICImagingFactory *factory, IWICBitmapSource *source, UINT w
 // WIC で画像を読み、別の形式で書き出す。
 std::string reencode(const std::string &input, const GUID &container)
 {
-  ComScope com;
-  if (!com.usable() || input.empty())
+  if (input.empty())
     return {};
   ComPtr<IWICImagingFactory> factory;
   if (!createFactory(factory))
@@ -217,8 +217,6 @@ std::string alphaDibToPng(const std::string &dib)
     for (size_t i = 3; i < pixels.size(); i += 4)
       pixels[i] = 0xff;
 
-  ComScope com;
-  if (!com.usable())
     return {};
   ComPtr<IWICImagingFactory> factory;
   if (!createFactory(factory))
@@ -233,6 +231,9 @@ std::string alphaDibToPng(const std::string &dib)
 } // namespace
 
 namespace deskflow::win32 {
+
+std::string dibToPngOnComThread(const std::string &dib);
+std::string pngToDibOnComThread(const std::string &png);
 
 std::string lastImageError()
 {
@@ -261,6 +262,11 @@ std::string trimPng(const std::string &png)
 }
 
 std::string dibToPng(const std::string &dib)
+{
+  return inComThread([&dib] { return dibToPngOnComThread(dib); });
+}
+
+std::string dibToPngOnComThread(const std::string &dib)
 {
   if (auto png = alphaDibToPng(dib); !png.empty())
     return png;
@@ -292,10 +298,14 @@ std::string dibToPng(const std::string &dib)
 
 std::string pngToDib(const std::string &png)
 {
+  return inComThread([&png] { return pngToDibOnComThread(png); });
+}
+
+std::string pngToDibOnComThread(const std::string &png)
+{
   // WIC の BMP 書き出しは BITMAPV5HEADER になることがあり、40 バイトのヘッダーを前提にする
   // アプリが多いため、32bpp・BI_RGB・下から上の並びの CF_DIB を自分で組み立てる。
-  ComScope com;
-  if (!com.usable() || png.empty())
+  if (png.empty())
     return {};
   ComPtr<IWICImagingFactory> factory;
   if (!createFactory(factory))

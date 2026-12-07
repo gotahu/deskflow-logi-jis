@@ -7,6 +7,7 @@
 
 #if defined(Q_OS_WIN)
 #include "platform/MSWindowsClipboardRawConverter.h"
+#include <objbase.h>
 #elif defined(Q_OS_MACOS)
 #include "platform/OSXClipboardRawConverter.h"
 #include <ImageIO/ImageIO.h>
@@ -105,6 +106,29 @@ private Q_SLOTS:
     const auto png = deskflow::win32::dibToPng(dib);
     QVERIFY2(isPng(png), (std::string("32bpp DIB -> PNG: ") + deskflow::win32::lastImageError()).c_str());
     QCOMPARE(pixel(deskflow::win32::pngToDib(png), 0, 0, 1, 1), std::string("\x10\x20\x30\xff", 4));
+  }
+
+  void conversionLeavesCallerThreadAlone()
+  {
+    // コアはソケットの「データ到着」をスレッド宛てのメッセージで受け取る。変換の前後でそれが
+    // 消えたり、呼び出し元の COM の状態が変わったりしないこと（r9 で受信が止まった不具合）。
+    APTTYPE typeBefore{};
+    APTTYPEQUALIFIER qualifierBefore{};
+    const HRESULT before = CoGetApartmentType(&typeBefore, &qualifierBefore);
+    constexpr UINT kProbe = WM_APP + 0x2c1;
+    QVERIFY(PostThreadMessageW(GetCurrentThreadId(), kProbe, 7, 9));
+    const auto dib = deskflow::win32::pngToDib(kPng);
+    QVERIFY(!dib.empty());
+    QVERIFY(isPng(deskflow::win32::dibToPng(dib)));
+    MSG msg{};
+    QVERIFY2(PeekMessageW(&msg, nullptr, kProbe, kProbe, PM_REMOVE), "スレッド宛てのメッセージが消えた");
+    QCOMPARE(msg.wParam, WPARAM(7));
+    APTTYPE typeAfter{};
+    APTTYPEQUALIFIER qualifierAfter{};
+    const HRESULT after = CoGetApartmentType(&typeAfter, &qualifierAfter);
+    QCOMPARE(after, before);
+    if (SUCCEEDED(before))
+      QCOMPARE(typeAfter, typeBefore);
   }
 
   void brokenImagesFailQuietly()
