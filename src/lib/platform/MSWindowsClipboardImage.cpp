@@ -217,7 +217,6 @@ std::string alphaDibToPng(const std::string &dib)
     for (size_t i = 3; i < pixels.size(); i += 4)
       pixels[i] = 0xff;
 
-    return {};
   ComPtr<IWICImagingFactory> factory;
   if (!createFactory(factory))
     return {};
